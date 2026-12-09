@@ -76,8 +76,9 @@ mailbox credentials are included.
 The image packages the pinned GGUF artifacts from
 [Ollama's Qwen 3.5 registry](https://ollama.com/library/qwen3.5). The default
 image uses the 2B variant for the laptop. The Dockerfile also supports
-`--build-arg MODEL_VARIANT=qwen4b` for a larger host; change
-`DEFAULT_LLMS` and `OLLAMA_MODEL` in the root block when using it.
+`--build-arg MODEL_VARIANT=qwen4b` for a larger host. Publish that variant
+under a different tag, update the Ollama block's image, and set
+`DEFAULT_LLMS` and `OLLAMA_MODEL` in the root block to use it.
 Qwen weights are separately licensed under Apache 2.0; the upstream license
 is included in the model image.
 
@@ -85,5 +86,6 @@ Rebuild the laptop model image from the pinned source artifacts:
 
 ```sh
 docker buildx build --platform linux/arm64,linux/amd64 \
-  --push -t microstacks/inbox-zero-ollama:qwen3.5-2b-0689d44085e0 model
+  --output type=image,push=true,store=false,unpack=false \
+  -t microstacks/inbox-zero-ollama:qwen3.5-2b-0689d44085e0 model
 ```

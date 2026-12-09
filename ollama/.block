@@ -4,7 +4,7 @@
   "name": "ollama",
   "path": "/ollama",
   "rank": 2,
-  "image": {"name": "microstacks/inbox-zero-ollama", "version": "qwen3.5-2b-0689d44085e0"},
+  "image": {"name": "microstacks/inbox-zero-ollama@sha256:3747cf1cfb18e7b54c6fe2cab4748c1f2d34231040138886923dc3693bca9893"},
   "command": ["/bin/ollama"],
   "args": ["serve"],
   "env": [
