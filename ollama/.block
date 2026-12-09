@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "ollama",
+  "path": "/ollama",
+  "rank": 2,
+  "image": {"name": "microstacks/inbox-zero-ollama", "version": "qwen3.5-2b-0689d44085e0"},
+  "command": ["/bin/ollama"],
+  "args": ["serve"],
+  "env": [
+    {"key": "com.microstacks.block.bind", "value": "true"},
+    {"key": "OLLAMA_HOST", "value": "0.0.0.0:11434"}
+  ],
+  "endpoints": [{"port": 11434, "protocol": "tcp"}],
+  "mode": "relative",
+  "health": {"disabled": true}
+}

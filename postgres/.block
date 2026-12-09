@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "postgres",
+  "path": "/postgres",
+  "rank": 2,
+  "image": {"name": "postgres", "version": "16"},
+  "command": ["docker-entrypoint.sh"],
+  "args": ["postgres"],
+  "env": [
+    {"key": "com.microstacks.block.bind", "value": "true"},
+    {"key": "POSTGRES_USER", "value": "inboxzero"},
+    {"key": "POSTGRES_DB", "value": "inboxzero"},
+    {"key": "POSTGRES_PASSWORD", "value": "secret://127.0.0.1:7373/postgres-password"}
+  ],
+  "endpoints": [{"port": 5432, "protocol": "tcp"}],
+  "volumes": [{"type": "volume", "source": "inbox-zero-postgres", "target": "/var/lib/postgresql/data"}],
+  "mode": "relative",
+  "health": {"disabled": true}
+}

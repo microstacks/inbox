@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "redis-http",
+  "path": "/redis-http",
+  "rank": 2,
+  "image": {"name": "hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150"},
+  "env": [
+    {"key": "com.microstacks.block.bind", "value": "true"},
+    {"key": "com.microstacks.require.endpoint", "value": "127.0.0.1:6379"},
+    {"key": "SRH_MODE", "value": "env"},
+    {"key": "SRH_CONNECTION_STRING", "value": "redis://127.0.0.1:6379"},
+    {"key": "SRH_TOKEN", "value": "secret://127.0.0.1:7373/redis-http-token"}
+  ],
+  "endpoints": [{"port": 80, "virtual": 8079, "protocol": "tcp"}],
+  "mode": "relative",
+  "health": {"disabled": true}
+}
