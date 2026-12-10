@@ -394,7 +394,7 @@ index f59492c..0cbc895 100644
  }
  
 diff --git a/docker/Dockerfile.local b/docker/Dockerfile.local
-index adf24cf..a12cebb 100644
+index adf24cf..049f3ca 100644
 --- a/docker/Dockerfile.local
 +++ b/docker/Dockerfile.local
 @@ -7,10 +7,7 @@
@@ -420,28 +420,43 @@ index adf24cf..a12cebb 100644
  # === Build environment ===
  ENV NODE_ENV=production
  ENV DOCKER_BUILD=true
-@@ -127,7 +128,10 @@ ENV QSTASH_CURRENT_SIGNING_KEY="dummy_qstash_curr_key_for_build"
+@@ -127,7 +128,16 @@ ENV QSTASH_CURRENT_SIGNING_KEY="dummy_qstash_curr_key_for_build"
  ENV QSTASH_NEXT_SIGNING_KEY="dummy_qstash_next_key_for_build"
  
  # Step 1: Generate Prisma client (separate step = memory freed after)
 -RUN npx prisma generate --schema=apps/web/prisma/schema.prisma
 +RUN pnpm --dir apps/web exec prisma generate --schema=prisma/schema.prisma
 +
++FROM prisma-builder AS worker
++# The SQLite WASM patch is for browser code, not the worker's production tree.
++RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
++    pnpm_config_allow_unused_patches=true \
++    pnpm --filter @inboxzero/worker deploy --legacy --prod /tmp/apps/worker
++
 +FROM prisma-builder AS builder
 +ARG BUILD_NODE_HEAP_MIB=8192
  
  # Step 2: Build Next.js with webpack (not Turbopack) for lower memory usage
  # --webpack: Use webpack/SWC instead of Turbopack (Next.js 16 default)
-@@ -135,7 +139,7 @@ RUN npx prisma generate --schema=apps/web/prisma/schema.prisma
+@@ -135,10 +145,8 @@ RUN npx prisma generate --schema=apps/web/prisma/schema.prisma
  RUN --mount=type=cache,target=/app/apps/web/.next/cache \
      cd apps/web && \
      pnpm exec lingui extract-template && \
 -    ../../node_modules/.bin/next build --webpack && \
+-    ../../node_modules/.bin/serwist build serwist.config.mjs && \
+-    cd ../.. && \
+-    pnpm --filter @inboxzero/worker deploy --legacy --prod /tmp/apps/worker
 +    NODE_OPTIONS="--max-old-space-size=${BUILD_NODE_HEAP_MIB}" ../../node_modules/.bin/next build --webpack && \
-     ../../node_modules/.bin/serwist build serwist.config.mjs && \
-     cd ../.. && \
-     pnpm --filter @inboxzero/worker deploy --legacy --prod /tmp/apps/worker
-@@ -156,6 +160,7 @@ COPY --from=builder /tmp/apps/worker ./apps/worker
++    ../../node_modules/.bin/serwist build serwist.config.mjs
+ 
+ # === Production image ===
+ FROM node:24-alpine AS runner
+@@ -152,10 +160,11 @@ COPY --from=builder /app/apps/web/.next/standalone ./
+ COPY --from=builder /app/apps/web/.next/static ./apps/web/.next/static
+ COPY --from=builder /app/apps/web/public ./apps/web/public
+ COPY --from=builder /app/apps/web/prisma ./apps/web/prisma
+-COPY --from=builder /tmp/apps/worker ./apps/worker
++COPY --from=worker /tmp/apps/worker ./apps/worker
  
  # Copy runtime scripts
  COPY docker/scripts /app/docker/scripts
