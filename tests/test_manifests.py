@@ -73,6 +73,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_oauth_loader_preserves_variables_and_sets_both_urls(self):
         root = load(".block")
+        legacy = env(root)
+        legacy.pop("INBOX_GOOGLE_DESKTOP_OAUTH", None)
         flags, script = root["args"]
         # Overlay consumes one level of escaping before invoking the shell.
         self.assertNotIn("$", script.replace(r"\$", ""))
@@ -88,11 +90,11 @@ class ManifestTests(unittest.TestCase):
             script = script.replace("exec /app/docker/scripts/start.sh", "exec env")
             result = subprocess.run(
                 [*root["command"], flags, script, "test", str(config)],
-                env=env(root), text=True, capture_output=True, check=True,
+                env=legacy, text=True, capture_output=True, check=True,
             )
             desktop = subprocess.run(
                 [*root["command"], flags, script, "test", str(config)],
-                env={**env(root), "INBOX_GOOGLE_DESKTOP_OAUTH": "1"},
+                env=env(root),
                 text=True, capture_output=True, check=True,
             )
         output = dict(line.split("=", 1) for line in result.stdout.splitlines())
@@ -128,7 +130,8 @@ class ManifestTests(unittest.TestCase):
 
     def test_pin_enables_desktop_mode_with_the_manifest_client_id(self):
         root = load(".block")
-        self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", env(root))
+        self.assertEqual(env(root)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
+        self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
         image = f"microstacks/inbox-zero@sha256:{'b' * 64}"
         publisher = env(root)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"]
         configured = configured_manifest(root, image)
