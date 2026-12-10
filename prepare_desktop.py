@@ -7,6 +7,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,6 +20,8 @@ REVISION = "cbbd824a8bdb8c59d979d920094589c84be60ea7"
 PATCH = ROOT / "patches" / "google-desktop.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
+DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
+DESKTOP_OAUTH = "INBOX_GOOGLE_DESKTOP_OAUTH"
 
 
 def checkout(directory):
@@ -32,13 +35,22 @@ def checkout(directory):
     git("apply", str(PATCH))
 
 
-def configured_manifest(manifest, client, image):
+def downloaded_client_id(client):
     if not isinstance(client, dict):
         raise ValueError("Expected the Desktop app JSON downloaded from Google")
     installed = client.get("installed")
     client_id = installed.get("client_id") if isinstance(installed, dict) else None
     if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
         raise ValueError("Expected the Desktop app JSON downloaded from Google")
+    return client_id
+
+
+def configured_manifest(manifest, image, client_id=None):
+    settings = {entry["key"]: entry["value"] for entry in manifest["env"]}
+    if client_id is None:
+        client_id = settings.get(DESKTOP_CLIENT_ID)
+    if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
+        raise ValueError(f"Set {DESKTOP_CLIENT_ID} to a valid Google Desktop client ID")
     if not IMAGE_DIGEST.fullmatch(image):
         raise ValueError("Pass an Inbox desktop image pinned by SHA-256 digest")
 
@@ -46,9 +58,12 @@ def configured_manifest(manifest, client, image):
     manifest["hash"] = hashlib.md5(f"/{image}".encode()).hexdigest()
     manifest["env"] = [
         entry for entry in manifest["env"]
-        if entry["key"] != "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
+        if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH)
     ]
-    manifest["env"].append({"key": "INBOX_GOOGLE_DESKTOP_CLIENT_ID", "value": client_id})
+    manifest["env"].extend([
+        {"key": DESKTOP_CLIENT_ID, "value": client_id},
+        {"key": DESKTOP_OAUTH, "value": "1"},
+    ])
     return manifest
 
 
@@ -60,15 +75,19 @@ def main():
     build.add_argument("--platform", required=True, help="For example linux/arm64")
     build.add_argument("--tag", required=True, help="Use a new, versioned registry tag")
     configure = subparsers.add_parser("configure", help="Set the image and public desktop client ID")
-    configure.add_argument("--client", type=Path, required=True)
+    configure.add_argument("--client", type=Path, help="Optional Google Desktop client JSON")
     configure.add_argument("--image", required=True)
     options = parser.parse_args()
     if options.action == "configure":
         manifest = ROOT / ".block"
+        client_id = (
+            downloaded_client_id(json.loads(options.client.read_text()))
+            if options.client else os.environ.get(DESKTOP_CLIENT_ID)
+        )
         result = configured_manifest(
             json.loads(manifest.read_text()),
-            json.loads(options.client.read_text()),
             options.image,
+            client_id,
         )
         print(json.dumps(result, indent=2))
         return

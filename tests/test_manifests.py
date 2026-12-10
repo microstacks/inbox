@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from prepare_desktop import configured_manifest
+from prepare_desktop import configured_manifest, downloaded_client_id
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +90,7 @@ class ManifestTests(unittest.TestCase):
             )
             desktop = subprocess.run(
                 [*root["command"], flags, script, "test", str(config)],
-                env={**env(root), "INBOX_GOOGLE_DESKTOP_CLIENT_ID": "publisher"},
+                env={**env(root), "INBOX_GOOGLE_DESKTOP_OAUTH": "1"},
                 text=True, capture_output=True, check=True,
             )
         output = dict(line.split("=", 1) for line in result.stdout.splitlines())
@@ -100,7 +100,9 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(output["NEXT_PUBLIC_BASE_URL"], output["AUTH_URL"])
         self.assertNotIn("UNRELATED", output)
         desktop_env = dict(line.split("=", 1) for line in desktop.stdout.splitlines())
-        self.assertEqual(desktop_env["GOOGLE_CLIENT_ID"], "publisher")
+        self.assertEqual(
+            desktop_env["GOOGLE_CLIENT_ID"], env(root)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"]
+        )
         self.assertEqual(desktop_env["GOOGLE_CLIENT_SECRET"], "unconfigured")
         self.assertEqual(desktop_env["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
         self.assertEqual(desktop_env["AUTH_URL"], "http://127.0.0.1")
@@ -110,14 +112,36 @@ class ManifestTests(unittest.TestCase):
         client_id = "1234-example.apps.googleusercontent.com"
         credentials = {"client_id": client_id, "client_secret": "do-not-copy"}
         image = f"microstacks/inbox-zero@sha256:{'a' * 64}"
-        manifest = configured_manifest(load(".block"), {"installed": credentials}, image)
+        manifest = configured_manifest(
+            load(".block"), image, downloaded_client_id({"installed": credentials})
+        )
         self.assertEqual(env(manifest)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], client_id)
+        self.assertEqual(env(manifest)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
         self.assertEqual(manifest["hash"], hashlib.md5(f"/{image}".encode()).hexdigest())
         self.assertNotIn("do-not-copy", json.dumps(manifest))
         with self.assertRaises(ValueError):
-            configured_manifest(load(".block"), {"web": credentials}, image)
+            downloaded_client_id({"web": credentials})
         with self.assertRaises(ValueError):
-            configured_manifest(load(".block"), {"installed": credentials}, "inbox:latest")
+            configured_manifest(load(".block"), "inbox:latest")
+
+    def test_pin_enables_desktop_mode_with_the_manifest_client_id(self):
+        root = load(".block")
+        self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", env(root))
+        image = f"microstacks/inbox-zero@sha256:{'b' * 64}"
+        publisher = env(root)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"]
+        configured = configured_manifest(root, image)
+        self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], publisher)
+        self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
+
+    def test_configure_command_accepts_the_client_id_as_an_environment_variable(self):
+        client_id = "1234-override.apps.googleusercontent.com"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "prepare_desktop.py"), "configure",
+             "--image", f"microstacks/inbox-zero@sha256:{'c' * 64}"],
+            env={**os.environ, "INBOX_GOOGLE_DESKTOP_CLIENT_ID": client_id},
+            text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(env(json.loads(result.stdout))["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], client_id)
 
 
 if __name__ == "__main__":

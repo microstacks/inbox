@@ -53,19 +53,20 @@ patch. Follow the upstream license and include a link to the corresponding
 source with any distributed image.
 
 Take the resulting image digest from `docker buildx imagetools inspect`.
-Generate the release manifest locally (substitute the downloaded JSON path
-and the verified image reference):
+The Inbox manifest already carries the publisher's public Desktop client ID.
+Generate the release manifest using the verified image reference:
 
 ```sh
 python3 prepare_desktop.py configure \
-  --client "$HOME/Downloads/inbox-desktop-client.json" \
-  --image 'microstacks/inbox-zero@sha256:<digest>' > .block.release
-mv .block.release .block
+  --image 'microstacks/inbox-zero@sha256:<digest>' > .block.release &&
+  mv .block.release .block
 ```
 
-Review the diff before committing. The script copies the public client ID
-only. Keep the downloaded JSON out of Git and do not publish a web client
-secret. Test against the configured manifest on the same machine as the
+Review the diff before committing. Pinning the patched image enables Desktop
+OAuth. To test a different Desktop client, set `INBOX_GOOGLE_DESKTOP_CLIENT_ID`
+when running the command or pass `--client` with a private Desktop client JSON.
+Keep the downloaded JSON out of Git and do not publish a web client secret.
+Test against the configured manifest on the same machine as the
 browser, bound to `127.0.0.1`. Open the app at `http://127.0.0.1`, click
 **Connect Gmail**, and check sign-in, a fresh mailbox connection, reconnect,
 and token refresh before publishing. Do not advertise a wildcard bind or a
