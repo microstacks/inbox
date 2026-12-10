@@ -39,10 +39,15 @@ credentials, but mailbox sign-in requires the setup below.
 
 ## Connect a Gmail test account
 
+The [desktop OAuth release guide](docs/google-desktop.md) describes how to
+ship **Connect Gmail** with a reviewed publisher client, so users do not have
+to create a Google Cloud project. The stock image below uses a configurable
+web OAuth client until a desktop image and client are released.
+
 Enable the Gmail API and create a **Web application** OAuth client using the
 [Inbox Zero Google OAuth guide](https://docs.getinboxzero.com/hosting/google-oauth).
-Use `http://127.0.0.1` as the JavaScript origin and register these redirect
-URIs:
+For local testing, use `http://127.0.0.1` as the JavaScript origin and register
+these redirect URIs:
 
 - `http://127.0.0.1/api/auth/callback/google`
 - `http://127.0.0.1/api/google/linking/callback`
@@ -56,8 +61,16 @@ GOOGLE_CLIENT_SECRET=your-client-secret
 AUTH_ALLOWED_EMAILS=your-test-address@gmail.com
 ```
 
-Load the file into the app's private configuration volume on macOS. Its
+For a remote deployment, use an HTTPS hostname such as
+`https://inbox.example.com` on a TLS reverse proxy. Use that same origin in the
+Google OAuth client, replace the origin in both redirect URIs above, and add
+`INBOX_PUBLIC_URL=https://inbox.example.com` to the private file. Do not use
+`0.0.0.0` or a public IP as the OAuth origin.
+
+Load the file into the app's private configuration volume. Its
 contents do not go into the Stack manifest, Docker service environment, or image.
+
+On macOS:
 
 ```sh
 docker -H tcp://127.0.6.7:1983 run --rm -i --network none \
@@ -65,6 +78,9 @@ docker -H tcp://127.0.6.7:1983 run --rm -i --network none \
   'umask 077; f=$(mktemp /config/.oauth.XXXXXX); cat >"$f"; mv "$f" /config/oauth.env' \
   < "$HOME/.inbox-zero-oauth.env"
 ```
+
+On a Linux host running the Vector Map, use the same command without
+`-H tcp://127.0.6.7:1983`.
 
 Then deploy and sign in. This laptop setup is for interactive testing.
 Automatic processing of new mail requires a reachable HTTPS deployment and

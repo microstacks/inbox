@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
+from prepare_desktop import configured_manifest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,6 +68,56 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(web["OLLAMA_MODEL"], "qwen3.5:2b")
         self.assertEqual(web["OLLAMA_BASE_URL"], "http://127.0.0.1:11434/api")
         self.assertEqual(web["AUTH_URL"], web["NEXT_PUBLIC_BASE_URL"])
+
+    def test_oauth_loader_preserves_variables_and_sets_both_urls(self):
+        root = load(".block")
+        flags, script = root["args"]
+        # Overlay consumes one level of escaping before invoking the shell.
+        self.assertNotIn("$", script.replace(r"\$", ""))
+        script = script.replace(r"\$", "$")
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "oauth.env"
+            config.write_text(
+                "UNRELATED=ignore\nGOOGLE_CLIENT_ID=example-client\n"
+                "GOOGLE_CLIENT_SECRET=a$literal=b\n"
+                "INBOX_PUBLIC_URL=https://inbox.example.com"
+            )
+            script = script.replace("/run/inbox-zero/oauth.env", '"$1"')
+            script = script.replace("exec /app/docker/scripts/start.sh", "exec env")
+            result = subprocess.run(
+                [*root["command"], flags, script, "test", str(config)],
+                env=env(root), text=True, capture_output=True, check=True,
+            )
+            desktop = subprocess.run(
+                [*root["command"], flags, script, "test", str(config)],
+                env={**env(root), "INBOX_GOOGLE_DESKTOP_CLIENT_ID": "publisher"},
+                text=True, capture_output=True, check=True,
+            )
+        output = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertEqual(output["GOOGLE_CLIENT_ID"], "example-client")
+        self.assertEqual(output["GOOGLE_CLIENT_SECRET"], "a$literal=b")
+        self.assertEqual(output["AUTH_URL"], "https://inbox.example.com")
+        self.assertEqual(output["NEXT_PUBLIC_BASE_URL"], output["AUTH_URL"])
+        self.assertNotIn("UNRELATED", output)
+        desktop_env = dict(line.split("=", 1) for line in desktop.stdout.splitlines())
+        self.assertEqual(desktop_env["GOOGLE_CLIENT_ID"], "publisher")
+        self.assertEqual(desktop_env["GOOGLE_CLIENT_SECRET"], "unconfigured")
+        self.assertEqual(desktop_env["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
+        self.assertEqual(desktop_env["AUTH_URL"], "http://127.0.0.1")
+        self.assertEqual(desktop_env["NEXT_PUBLIC_BASE_URL"], desktop_env["AUTH_URL"])
+
+    def test_release_manifest_only_embeds_public_desktop_client_id(self):
+        client_id = "1234-example.apps.googleusercontent.com"
+        credentials = {"client_id": client_id, "client_secret": "do-not-copy"}
+        image = f"microstacks/inbox-zero@sha256:{'a' * 64}"
+        manifest = configured_manifest(load(".block"), {"installed": credentials}, image)
+        self.assertEqual(env(manifest)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], client_id)
+        self.assertEqual(manifest["hash"], hashlib.md5(f"/{image}".encode()).hexdigest())
+        self.assertNotIn("do-not-copy", json.dumps(manifest))
+        with self.assertRaises(ValueError):
+            configured_manifest(load(".block"), {"web": credentials}, image)
+        with self.assertRaises(ValueError):
+            configured_manifest(load(".block"), {"installed": credentials}, "inbox:latest")
 
 
 if __name__ == "__main__":

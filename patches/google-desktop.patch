@@ -1,0 +1,407 @@
+diff --git a/apps/web/app/(landing)/login/LoginForm.tsx b/apps/web/app/(landing)/login/LoginForm.tsx
+index 3eba921..37b1013 100644
+--- a/apps/web/app/(landing)/login/LoginForm.tsx
++++ b/apps/web/app/(landing)/login/LoginForm.tsx
+@@ -29,10 +29,12 @@ const CONNECT_MAILBOX_PATH = "/connect-mailbox";
+ export function LoginForm({
+   enabledProviders,
+   useGoogleOauthEmulator,
++  connectGmail = false,
+   otherOptions = false,
+ }: {
+   enabledProviders: readonly LoginProvider[];
+   useGoogleOauthEmulator: boolean;
++  connectGmail?: boolean;
+   otherOptions?: boolean;
+ }) {
+   const posthog = usePostHog();
+@@ -62,7 +64,7 @@ export function LoginForm({
+       if (await startDesktopAuthIfAvailable("google", callbackURL)) {
+         return;
+       }
+-      if (useGoogleOauthEmulator) {
++      if (useGoogleOauthEmulator || connectGmail) {
+         const result = await signInWithSocialRedirect({
+           provider: "google",
+           errorCallbackURL,
+@@ -119,7 +121,9 @@ export function LoginForm({
+               height={24}
+               unoptimized
+             />
+-            <span className="ml-2">Sign in with Google</span>
++            <span className="ml-2">
++              {connectGmail ? "Connect Gmail" : "Sign in with Google"}
++            </span>
+           </span>
+         </Button>
+       ) : null}
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index 40d2c82..170ec0a 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -10,6 +10,7 @@ import {
+ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
+ import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
++import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
+ import { AlertBasic } from "@/components/Alert";
+ import { Button } from "@/components/ui/button";
+@@ -58,6 +59,7 @@ export default async function AuthenticationPage(props: {
+             <LoginForm
+               enabledProviders={enabledProviders}
+               useGoogleOauthEmulator={isGoogleOauthEmulationEnabled()}
++              connectGmail={isDesktopGoogleOauth()}
+             />
+           </Suspense>
+         </div>
+diff --git a/apps/web/app/api/google/calendar/auth-url/route.ts b/apps/web/app/api/google/calendar/auth-url/route.ts
+index f231924..63833b6 100644
+--- a/apps/web/app/api/google/calendar/auth-url/route.ts
++++ b/apps/web/app/api/google/calendar/auth-url/route.ts
+@@ -3,6 +3,7 @@ import { withEmailAccount } from "@/utils/middleware";
+ import { getCalendarOAuth2Client } from "@/utils/calendar/client";
+ import { CALENDAR_STATE_COOKIE_NAME } from "@/utils/calendar/constants";
+ import { CALENDAR_SCOPES } from "@/utils/gmail/scopes";
++import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -31,6 +32,12 @@ const getAuthUrl = ({ emailAccountId }: { emailAccountId: string }) => {
+ export const GET = withEmailAccount(
+   "google/calendar/auth-url",
+   async (request) => {
++    if (isDesktopGoogleOauth()) {
++      return NextResponse.json(
++        { error: "Desktop Google OAuth only supports Gmail", isKnownError: true },
++        { status: 403 },
++      );
++    }
+     const { emailAccountId } = request.auth;
+     const { url, state } = getAuthUrl({ emailAccountId });
+ 
+diff --git a/apps/web/app/api/google/drive/auth-url/route.ts b/apps/web/app/api/google/drive/auth-url/route.ts
+index 77143e2..b92ca6e 100644
+--- a/apps/web/app/api/google/drive/auth-url/route.ts
++++ b/apps/web/app/api/google/drive/auth-url/route.ts
+@@ -5,6 +5,7 @@ import {
+   type GoogleDriveAccessLevel,
+ } from "@/utils/drive/client";
+ import { DRIVE_STATE_COOKIE_NAME } from "@/utils/drive/constants";
++import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -15,6 +16,12 @@ export type GetDriveAuthUrlResponse = { url: string };
+ export const GET = withEmailAccount(
+   "google/drive/auth-url",
+   async (request) => {
++    if (isDesktopGoogleOauth()) {
++      return NextResponse.json(
++        { error: "Desktop Google OAuth only supports Gmail", isKnownError: true },
++        { status: 403 },
++      );
++    }
+     const { emailAccountId } = request.auth;
+     const { searchParams } = new URL(request.url);
+     const accessLevel = getAccessLevel(searchParams);
+diff --git a/apps/web/app/api/google/linking/callback/route.ts b/apps/web/app/api/google/linking/callback/route.ts
+index c927cc1..d58bd6e 100644
+--- a/apps/web/app/api/google/linking/callback/route.ts
++++ b/apps/web/app/api/google/linking/callback/route.ts
+@@ -33,6 +33,10 @@ import {
+ import { isDuplicateError } from "@/utils/prisma-helpers";
+ import { SafeError } from "@/utils/error";
+ import { ensureEmailAccountsWatched } from "@/utils/email/watch-manager";
++import {
++  desktopGoogleLinkVerifier,
++  isDesktopGoogleOauth,
++} from "@/utils/gmail/desktop-oauth";
+ 
+ export const GET = withError("google/linking/callback", async (request) => {
+   const actorUserId = (await auth(request.headers))?.user.id ?? null;
+@@ -109,7 +113,15 @@ export const GET = withError("google/linking/callback", async (request) => {
+   const googleAuth = getLinkingOAuth2Client();
+ 
+   try {
+-    const { tokens } = await googleAuth.getToken(code);
++    const { tokens } = isDesktopGoogleOauth()
++      ? await googleAuth.getToken({
++          code,
++          codeVerifier: desktopGoogleLinkVerifier(
++            storedState ?? "",
++            env.AUTH_SECRET || env.NEXTAUTH_SECRET,
++          ),
++        })
++      : await googleAuth.getToken(code);
+     const payload = await getGoogleProfilePayload({
+       googleAuth,
+       tokens,
+diff --git a/apps/web/proxy.ts b/apps/web/proxy.ts
+index b7b61d4..80c3395 100644
+--- a/apps/web/proxy.ts
++++ b/apps/web/proxy.ts
+@@ -9,12 +9,28 @@ import {
+   markdownResponse,
+ } from "@/utils/agent-markdown/content";
+ import { BRAND_NAME, SUPPORT_EMAIL } from "@/utils/branding";
++import {
++  DESKTOP_GOOGLE_ORIGIN,
++  isDesktopGoogleOauth,
++} from "@/utils/gmail/desktop-oauth";
+ import {
+   LANDING_LOCALE_HEADER,
+   landingLocaleHeaderValue,
+ } from "@/utils/i18n/landing";
+ 
+ export function proxy(request: NextRequest) {
++  if (isDesktopGoogleOauth() && request.headers.get("host") !== "127.0.0.1") {
++    // Begin and finish Google OAuth on one host so the state cookie is retained.
++    if (
++      request.method === "GET" &&
++      (request.nextUrl.pathname === "/" || request.nextUrl.pathname === "/login")
++    ) {
++      return NextResponse.redirect(
++        DESKTOP_GOOGLE_ORIGIN + request.nextUrl.pathname,
++      );
++    }
++    return new NextResponse(null, { status: 421 });
++  }
+   const response = negotiate(request);
+   if (request.method === "POST" && request.headers.has("next-action")) {
+     stampDeploymentId(response);
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 79d85eb..848e8ce 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -28,7 +28,15 @@ import {
+ } from "@/utils/email/provider-types";
+ import { ensureEmailAccountsWatched } from "@/utils/email/watch-manager";
+ import { captureException, SafeError } from "@/utils/error";
+-import { SCOPES as GMAIL_SCOPES } from "@/utils/gmail/scopes";
++import {
++  REQUIRED_SCOPES as GMAIL_REQUIRED_SCOPES,
++  SCOPES as GMAIL_SCOPES,
++} from "@/utils/gmail/scopes";
++import {
++  DESKTOP_GOOGLE_ORIGIN,
++  desktopGoogleProvider,
++  isDesktopGoogleOauth,
++} from "@/utils/gmail/desktop-oauth";
+ import {
+   fetchGoogleOpenIdProfile,
+   getGoogleOauthDiscoveryUrl,
+@@ -75,6 +83,7 @@ const renamedAuthUsers = new WeakMap<
+ >();
+ const EMAIL_ALREADY_LINKED_ERROR = "email_already_linked";
+ const useGoogleOauthEmulator = isGoogleOauthEmulationEnabled();
++const useGoogleDesktopClient = isDesktopGoogleOauth();
+ const useMicrosoftOauthEmulator = isMicrosoftEmulationEnabled();
+ 
+ // Register only configured OAuth providers so clients can't start disabled
+@@ -101,7 +110,7 @@ const desktopAuthOrigins = env.DESKTOP_AUTH_ORIGIN
+   ? [env.DESKTOP_AUTH_ORIGIN]
+   : [];
+ const googleSocialProvider =
+-  googleLoginEnabled && !useGoogleOauthEmulator
++  googleLoginEnabled && !useGoogleOauthEmulator && !useGoogleDesktopClient
+     ? {
+         clientId: env.GOOGLE_CLIENT_ID,
+         clientSecret: env.GOOGLE_CLIENT_SECRET,
+@@ -177,7 +186,10 @@ const appleSocialProvider = appleLoginEnabled
+     }
+   : null;
+ const genericOauthConfig: GenericOAuthConfig[] = [
+-  ...(googleLoginEnabled && useGoogleOauthEmulator
++  ...(googleLoginEnabled && useGoogleDesktopClient
++    ? [desktopGoogleProvider(env.GOOGLE_CLIENT_ID, GMAIL_REQUIRED_SCOPES)]
++    : []),
++  ...(googleLoginEnabled && useGoogleOauthEmulator && !useGoogleDesktopClient
+     ? [
+         {
+           providerId: "google",
+@@ -255,10 +267,12 @@ export const betterAuthConfig = betterAuth({
+       }
+     },
+   },
+-  baseURL: env.NEXT_PUBLIC_BASE_URL,
++  baseURL: useGoogleDesktopClient
++    ? DESKTOP_GOOGLE_ORIGIN
++    : env.NEXT_PUBLIC_BASE_URL,
+   disabledPaths: ["/token"],
+   trustedOrigins: [
+-    env.NEXT_PUBLIC_BASE_URL,
++    useGoogleDesktopClient ? DESKTOP_GOOGLE_ORIGIN : env.NEXT_PUBLIC_BASE_URL,
+     "https://appleid.apple.com",
+     ...(env.OAUTH_PROXY_URL ? [env.OAUTH_PROXY_URL] : []),
+     ...(env.ADDITIONAL_TRUSTED_ORIGINS ?? []),
+diff --git a/apps/web/utils/gmail/desktop-oauth.ts b/apps/web/utils/gmail/desktop-oauth.ts
+new file mode 100644
+index 0000000..266b584
+--- /dev/null
++++ b/apps/web/utils/gmail/desktop-oauth.ts
+@@ -0,0 +1,43 @@
++import { createHash, createHmac } from "node:crypto";
++
++export const DESKTOP_GOOGLE_ORIGIN = "http://127.0.0.1";
++
++export function isDesktopGoogleOauth() {
++  return process.env.INBOX_GOOGLE_DESKTOP_OAUTH === "1";
++}
++
++export function desktopGoogleProvider(
++  clientId: string,
++  scopes: readonly string[],
++) {
++  return {
++    providerId: "google",
++    name: "Google",
++    discoveryUrl: "https://accounts.google.com/.well-known/openid-configuration",
++    clientId,
++    tokenEndpointAuth: { method: "none" as const },
++    requireIdTokenVerification: true,
++    redirectURI: `${DESKTOP_GOOGLE_ORIGIN}/api/auth/callback/google`,
++    scopes: ["openid", ...scopes],
++    pkce: true,
++    accessType: "offline" as const,
++    prompt: "select_account consent" as const,
++  };
++}
++
++export function desktopGoogleLinkVerifier(
++  state: string,
++  authSecret: string | undefined,
++) {
++  if (!state) throw new Error("Desktop Google OAuth requires signed state");
++  if (!authSecret) throw new Error("Desktop Google OAuth requires AUTH_SECRET");
++  // Bind a private, per-attempt verifier to Inbox's existing signed state.
++  return createHmac("sha256", authSecret)
++    .update("inbox/google-link/pkce/v1\0")
++    .update(state)
++    .digest("base64url");
++}
++
++export function desktopGoogleLinkChallenge(verifier: string) {
++  return createHash("sha256").update(verifier).digest("base64url");
++}
+diff --git a/apps/web/utils/gmail/oauth.ts b/apps/web/utils/gmail/oauth.ts
+index e4b5aa9..baf7cf9 100644
+--- a/apps/web/utils/gmail/oauth.ts
++++ b/apps/web/utils/gmail/oauth.ts
+@@ -1,5 +1,9 @@
+ import { env } from "@/env";
+ import { z } from "zod";
++import {
++  DESKTOP_GOOGLE_ORIGIN,
++  isDesktopGoogleOauth,
++} from "@/utils/gmail/desktop-oauth";
+ 
+ const GOOGLE_DISCOVERY_URL =
+   "https://accounts.google.com/.well-known/openid-configuration";
+@@ -44,6 +48,17 @@ export function getGoogleOauthTokenUrl() {
+ }
+ 
+ export function getGoogleOauthClientOptions(redirectUri?: string) {
++  if (isDesktopGoogleOauth()) {
++    return {
++      clientId: env.GOOGLE_CLIENT_ID,
++      ...(redirectUri && {
++        redirectUri: new URL(
++          new URL(redirectUri).pathname,
++          DESKTOP_GOOGLE_ORIGIN,
++        ).href,
++      }),
++    };
++  }
+   const baseUrl = getGoogleOauthBaseUrl();
+ 
+   return {
+diff --git a/apps/web/utils/oauth/linking-auth-url.ts b/apps/web/utils/oauth/linking-auth-url.ts
+index 2c21c55..0717a8e 100644
+--- a/apps/web/utils/oauth/linking-auth-url.ts
++++ b/apps/web/utils/oauth/linking-auth-url.ts
+@@ -1,6 +1,12 @@
+ import { getLinkingOAuth2Client } from "@/utils/gmail/client";
+-import { SCOPES } from "@/utils/gmail/scopes";
++import { REQUIRED_SCOPES, SCOPES } from "@/utils/gmail/scopes";
+ import { getLinkingOAuth2Url } from "@/utils/outlook/client";
++import { env } from "@/env";
++import {
++  desktopGoogleLinkChallenge,
++  desktopGoogleLinkVerifier,
++  isDesktopGoogleOauth,
++} from "@/utils/gmail/desktop-oauth";
+ 
+ export function getAccountLinkingAuthorizationUrl({
+   provider,
+@@ -17,11 +23,24 @@ export function getAccountLinkingAuthorizationUrl({
+     return url.toString();
+   }
+ 
+-  return getLinkingOAuth2Client().generateAuthUrl({
+-    access_type: "offline",
+-    scope: [...new Set([...SCOPES, "openid", "email"])].join(" "),
+-    prompt: "consent",
+-    state,
+-    ...(loginHint && { login_hint: loginHint }),
+-  });
++  const desktop = isDesktopGoogleOauth();
++  const scopes = desktop ? REQUIRED_SCOPES : SCOPES;
++  const url = new URL(
++    getLinkingOAuth2Client().generateAuthUrl({
++      access_type: "offline",
++      scope: [...new Set([...scopes, "openid", "email"])].join(" "),
++      prompt: "consent",
++      state,
++      ...(loginHint && { login_hint: loginHint }),
++    }),
++  );
++  if (desktop) {
++    const verifier = desktopGoogleLinkVerifier(
++      state,
++      env.AUTH_SECRET || env.NEXTAUTH_SECRET,
++    );
++    url.searchParams.set("code_challenge", desktopGoogleLinkChallenge(verifier));
++    url.searchParams.set("code_challenge_method", "S256");
++  }
++  return url.toString();
+ }
+diff --git a/apps/web/utils/oauth/provider-config.ts b/apps/web/utils/oauth/provider-config.ts
+index f59492c..0cbc895 100644
+--- a/apps/web/utils/oauth/provider-config.ts
++++ b/apps/web/utils/oauth/provider-config.ts
+@@ -1,4 +1,5 @@
+ import { env } from "@/env";
++import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ 
+ function isConfiguredValue(value: string | undefined) {
+   if (!value) return false;
+@@ -6,6 +7,7 @@ function isConfiguredValue(value: string | undefined) {
+   const trimmed = value.trim();
+   if (!trimmed) return false;
+   if (trimmed === "skipped") return false;
++  if (trimmed === "unconfigured") return false;
+   if (trimmed.startsWith("your-")) return false;
+ 
+   return true;
+@@ -14,7 +16,7 @@ function isConfiguredValue(value: string | undefined) {
+ export function hasGoogleOauthConfig() {
+   return (
+     isConfiguredValue(env.GOOGLE_CLIENT_ID) &&
+-    isConfiguredValue(env.GOOGLE_CLIENT_SECRET)
++    (isDesktopGoogleOauth() || isConfiguredValue(env.GOOGLE_CLIENT_SECRET))
+   );
+ }
+ 
+diff --git a/docker/Dockerfile.local b/docker/Dockerfile.local
+index adf24cf..c526704 100644
+--- a/docker/Dockerfile.local
++++ b/docker/Dockerfile.local
+@@ -156,6 +156,7 @@ COPY --from=builder /tmp/apps/worker ./apps/worker
+ 
+ # Copy runtime scripts
+ COPY docker/scripts /app/docker/scripts
++COPY LICENSE /usr/share/licenses/inbox-zero/LICENSE
+ RUN chmod +x /app/docker/scripts/*.sh
+ 
+ # Install the Prisma CLI for migrations at the app's version so new schema

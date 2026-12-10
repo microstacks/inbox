@@ -7,7 +7,7 @@
   "rank": 1,
   "image": {"name": "ghcr.io/elie222/inbox-zero@sha256:fe914cd27cf9971c61f689e23fbfd545135ea4f5a1e9a23fd9b9f0da6310dfcf"},
   "command": ["/bin/sh"],
-  "args": ["-ec", "if [ -f /run/inbox-zero/oauth.env ]; then\n  while IFS='=' read -r key value || [ -n \"$key\" ]; do\n    case \"$key\" in\n      GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|AUTH_ALLOWED_EMAILS|GOOGLE_PUBSUB_TOPIC_NAME) export \"$key=$value\" ;;\n    esac\n  done < /run/inbox-zero/oauth.env\nfi\nexec /app/docker/scripts/start.sh"],
+  "args": ["-ec", "# Preserve shell variables through Overlay's argument expansion.\nif [ -f /run/inbox-zero/oauth.env ]; then\n  while IFS='=' read -r key value || [ -n \"\\$key\" ]; do\n    case \"\\$key\" in\n      GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|AUTH_ALLOWED_EMAILS|GOOGLE_PUBSUB_TOPIC_NAME) export \"\\$key=\\$value\" ;;\n      INBOX_PUBLIC_URL) export AUTH_URL=\"\\$value\" NEXT_PUBLIC_BASE_URL=\"\\$value\" ;;\n    esac\n  done < /run/inbox-zero/oauth.env\nfi\nif [ -n \"\\${INBOX_GOOGLE_DESKTOP_CLIENT_ID:-}\" ]; then\n  export INBOX_GOOGLE_DESKTOP_OAUTH=1 GOOGLE_CLIENT_ID=\"\\$INBOX_GOOGLE_DESKTOP_CLIENT_ID\"\n  export GOOGLE_CLIENT_SECRET=unconfigured\n  export AUTH_URL=http://127.0.0.1 NEXT_PUBLIC_BASE_URL=http://127.0.0.1\nfi\nexec /app/docker/scripts/start.sh"],
   "env": [
     {"key": "com.microstacks.block.bind", "value": "true"},
     {"key": "com.microstacks.require.endpoint", "value": "127.0.0.1:5432,127.0.0.1:8079"},
