@@ -74,10 +74,14 @@ def main():
     build = subparsers.add_parser("publish-image", help="Build and push the patched Inbox image")
     build.add_argument("--platform", required=True, help="For example linux/arm64")
     build.add_argument("--tag", required=True, help="Use a new, versioned registry tag")
+    build.add_argument("--node-heap-mib", type=int, help="Next.js build heap limit (default: 8192 MiB)")
     configure = subparsers.add_parser("configure", help="Set the image and public desktop client ID")
     configure.add_argument("--client", type=Path, help="Optional Google Desktop client JSON")
     configure.add_argument("--image", required=True)
     options = parser.parse_args()
+    if options.action == "publish-image" and options.node_heap_mib is not None:
+        if options.node_heap_mib <= 0:
+            build.error("--node-heap-mib must be positive")
     if options.action == "configure":
         manifest = ROOT / ".block"
         client_id = (
@@ -100,10 +104,13 @@ def main():
                 check=True,
             )
         else:
+            heap_args = []
+            if options.node_heap_mib is not None:
+                heap_args = ["--build-arg", f"BUILD_NODE_HEAP_MIB={options.node_heap_mib}"]
             subprocess.run(
                 ["docker", "buildx", "build", "--platform", options.platform,
                  "--push", "--tag", options.tag, "--file", "docker/Dockerfile.local",
-                 "--label", f"org.opencontainers.image.revision={REVISION}", "."],
+                 "--label", f"org.opencontainers.image.revision={REVISION}", *heap_args, "."],
                 cwd=work,
                 check=True,
             )

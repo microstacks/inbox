@@ -48,6 +48,9 @@ python3 prepare_desktop.py publish-image --platform linux/arm64 \
 
 Use `linux/amd64` for an x86-64 test host. For a release supporting both, use
 native builders for both architectures and publish a multi-platform index.
+The Next.js build allows an 8 GiB Node heap by default. Use a builder with
+enough memory for the heap, Docker, and other workloads. Pass
+`--node-heap-mib` to adjust the limit for your builder.
 The build checks out the pinned upstream revision and applies the Inbox
 patch. Follow the upstream license and include a link to the corresponding
 source with any distributed image.

@@ -11,9 +11,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from prepare_desktop import configured_manifest, downloaded_client_id
+from prepare_desktop import main as prepare_desktop
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,6 +144,18 @@ class ManifestTests(unittest.TestCase):
             text=True, capture_output=True, check=True,
         )
         self.assertEqual(env(json.loads(result.stdout))["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], client_id)
+
+    def test_publish_passes_the_next_heap_limit_to_docker(self):
+        args = [
+            "prepare_desktop.py", "publish-image", "--platform", "linux/amd64",
+            "--tag", "inbox:test", "--node-heap-mib", "6144",
+        ]
+        with patch.object(sys, "argv", args), patch("prepare_desktop.checkout"), patch(
+            "prepare_desktop.subprocess.run"
+        ) as run:
+            prepare_desktop()
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--build-arg") + 1], "BUILD_NODE_HEAP_MIB=6144")
 
 
 if __name__ == "__main__":
