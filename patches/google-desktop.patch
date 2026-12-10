@@ -394,10 +394,41 @@ index f59492c..0cbc895 100644
  }
  
 diff --git a/docker/Dockerfile.local b/docker/Dockerfile.local
-index adf24cf..c526704 100644
+index adf24cf..f12e4ed 100644
 --- a/docker/Dockerfile.local
 +++ b/docker/Dockerfile.local
-@@ -156,6 +156,7 @@ COPY --from=builder /tmp/apps/worker ./apps/worker
+@@ -10,7 +10,7 @@
+ # Memory requirement: ~3GB for webpack build + TypeScript checking
+ # See: https://nextjs.org/docs/app/guides/memory-usage
+ 
+-FROM node:24-alpine AS builder
++FROM node:24-alpine AS prisma-builder
+ 
+ WORKDIR /app
+ 
+@@ -61,6 +61,10 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+ # Copy the full repo
+ COPY . .
+ 
++# The filtered install above is intentional; build commands must not reinstall
++# the skipped workspaces after the cache mount has gone away.
++ENV PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
++
+ # === Build environment ===
+ ENV NODE_ENV=production
+ ENV DOCKER_BUILD=true
+@@ -127,7 +131,9 @@ ENV QSTASH_CURRENT_SIGNING_KEY="dummy_qstash_curr_key_for_build"
+ ENV QSTASH_NEXT_SIGNING_KEY="dummy_qstash_next_key_for_build"
+ 
+ # Step 1: Generate Prisma client (separate step = memory freed after)
+-RUN npx prisma generate --schema=apps/web/prisma/schema.prisma
++RUN pnpm --dir apps/web exec prisma generate --schema=prisma/schema.prisma
++
++FROM prisma-builder AS builder
+ 
+ # Step 2: Build Next.js with webpack (not Turbopack) for lower memory usage
+ # --webpack: Use webpack/SWC instead of Turbopack (Next.js 16 default)
+@@ -156,6 +162,7 @@ COPY --from=builder /tmp/apps/worker ./apps/worker
  
  # Copy runtime scripts
  COPY docker/scripts /app/docker/scripts
@@ -405,3 +436,20 @@ index adf24cf..c526704 100644
  RUN chmod +x /app/docker/scripts/*.sh
  
  # Install the Prisma CLI for migrations at the app's version so new schema
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index de0db3a..70b24fd 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -2,10 +2,8 @@ packages:
+   - packages/*
+   - apps/*
+ 
+-enableGlobalVirtualStore: true
+-# With the global virtual store, pnpm 12 otherwise injects a NODE_OPTIONS resolve
+-# hook into scripts. That hook bypasses Next's require hook for next.config.ts, so
+-# tsconfig "@/" imports fail when `serwist build` loads the Next config.
++# Docker's cache mount disappears after install; keep executable links in /app.
++enableGlobalVirtualStore: false
+ extendNodePath: false
+ 
+ # Supply-chain hardening: block versions published <24h ago. Malicious npm releases
