@@ -15,40 +15,26 @@ does not need an AI provider key or a separate model download.
 `-- secrets          generated startup credentials
 ```
 
-The router listens on the host loopback address. PostgreSQL, Redis, Ollama,
-and the secret service are private dependencies.
+PostgreSQL, Redis, Ollama, and the secret service are private dependencies.
 
 ## Deploy
 
-Use Microstacks `0.2.0-alpha` or later on a trusted, single-node Docker
-Swarm. The published Inbox web image currently supports Linux AMD64 only.
-Generation runs on the host CPU and may take a while on the first request.
+Use Microstacks `0.2.0-alpha` or later on Apple Silicon macOS or a trusted,
+single-node Linux Docker Swarm (AMD64 or ARM64). Generation runs on the host
+CPU and may take a while on the first request.
 
 ```sh
-stack deploy github.com/microstacks/inbox 127.0.0.1
-stack ps -r inbox.microstacks.local
+stack deploy github.com/microstacks/inbox inbox.microstacks.local
 ```
 
-Open [http://127.0.0.1](http://127.0.0.1) and click **Connect Gmail**. The
-manifest pins the web image and supplies the public Desktop client ID; no
-local manifest edits, credentials file, or Overlay override is needed.
-While the Google OAuth project is in Testing, sign-in is available only
-to accounts on its test-user list.
+Open [http://inbox.microstacks.local](http://inbox.microstacks.local) and click
+**Connect Gmail**. The stack uses the [StackHub OAuth broker](https://auth.stackhub.cloud)
+for Google consent and token refresh. Inbox calls Gmail directly. No local
+Google OAuth client, credentials file, or Overlay override is needed.
+Reconnect any accounts previously linked using Desktop OAuth.
 
-For a remote Linux host, forward browser loopback to the deployment over SSH:
-
-```sh
-ssh -NT -o ExitOnForwardFailure=yes \
-  -L 127.0.0.1:80:127.0.0.1:80 user@your-linux-host
-```
-
-Keep the tunnel open during sign-in and use the loopback URL in your browser.
-See the [desktop OAuth release guide](docs/google-desktop.md) for
-publisher build and verification steps.
-
-To use Inbox at a local hostname or another host address without a
-browser-loopback tunnel, build and configure the optional
-[Google OAuth broker](docs/google-broker.md).
+For custom Inbox origins or your own broker, see the
+[Google OAuth broker guide](docs/google-broker.md).
 
 ## Model
 

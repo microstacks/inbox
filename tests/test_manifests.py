@@ -75,6 +75,9 @@ class ManifestTests(unittest.TestCase):
         root = load(".block")
         legacy = env(root)
         legacy.pop("INBOX_GOOGLE_DESKTOP_OAUTH", None)
+        legacy.pop("INBOX_GOOGLE_BROKER_URL", None)
+        client_id = "1234-example.apps.googleusercontent.com"
+        desktop_manifest = configured_manifest(load(".block"), root["image"]["name"], client_id)
         flags, script = root["args"]
         # Overlay consumes one level of escaping before invoking the shell.
         self.assertNotIn("$", script.replace(r"\$", ""))
@@ -94,7 +97,7 @@ class ManifestTests(unittest.TestCase):
             )
             desktop = subprocess.run(
                 [*root["command"], flags, script, "test", str(config)],
-                env=env(root),
+                env=env(desktop_manifest),
                 text=True, capture_output=True, check=True,
             )
         output = dict(line.split("=", 1) for line in result.stdout.splitlines())
@@ -104,9 +107,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(output["NEXT_PUBLIC_BASE_URL"], output["AUTH_URL"])
         self.assertNotIn("UNRELATED", output)
         desktop_env = dict(line.split("=", 1) for line in desktop.stdout.splitlines())
-        self.assertEqual(
-            desktop_env["GOOGLE_CLIENT_ID"], env(root)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"]
-        )
+        self.assertEqual(desktop_env["GOOGLE_CLIENT_ID"], client_id)
         self.assertEqual(desktop_env["GOOGLE_CLIENT_SECRET"], "unconfigured")
         self.assertEqual(desktop_env["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
         self.assertEqual(desktop_env["AUTH_URL"], "http://127.0.0.1")
@@ -128,15 +129,24 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configured_manifest(load(".block"), "inbox:latest")
 
-    def test_pin_enables_desktop_mode_with_the_manifest_client_id(self):
-        root = load(".block")
-        self.assertEqual(env(root)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
-        self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
+    def test_desktop_configuration_reuses_the_manifest_client_id(self):
         image = f"microstacks/inbox-zero@sha256:{'b' * 64}"
-        publisher = env(root)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"]
+        publisher = "1234-example.apps.googleusercontent.com"
+        root = configured_manifest(load(".block"), image, publisher)
         configured = configured_manifest(root, image)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], publisher)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
+
+    def test_public_manifest_uses_stackhub_broker(self):
+        root = load(".block")
+        settings = env(root)
+        self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
+        self.assertEqual(settings["INBOX_GOOGLE_BROKER_URL"], "https://auth.stackhub.cloud")
+        self.assertEqual(settings["AUTH_URL"], "http://inbox.microstacks.local")
+        self.assertEqual(settings["AUTH_URL"], settings["NEXT_PUBLIC_BASE_URL"])
+        self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", settings)
+        self.assertNotIn("INBOX_GOOGLE_DESKTOP_CLIENT_ID", settings)
+        self.assertEqual(settings["GOOGLE_CLIENT_SECRET"], "unconfigured")
 
     def test_broker_manifest_uses_no_publisher_secrets(self):
         image = f"microstacks/inbox-zero@sha256:{'a' * 64}"

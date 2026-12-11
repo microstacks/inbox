@@ -1,6 +1,8 @@
 # Use a Google OAuth broker
 
-Broker mode is opt-in. It uses Inbox's existing Google sign-in and Gmail
+The published Block Stack uses `https://auth.stackhub.cloud` by default. This
+guide is for operators running their own broker or configuring another Inbox
+origin. Broker mode uses Inbox's existing Google sign-in and Gmail
 account-linking callbacks. Consent opens in a separate browser tab. The Inbox
 tab waits for the broker and resumes the same local flow. Google never
 redirects to an Inbox installation, and the broker never redirects to a
