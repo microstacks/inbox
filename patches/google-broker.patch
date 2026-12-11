@@ -1,0 +1,534 @@
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index 170ec0a..587efdf 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -11,6 +11,7 @@ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
+ import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
+ import { AlertBasic } from "@/components/Alert";
+ import { Button } from "@/components/ui/button";
+@@ -59,7 +60,7 @@ export default async function AuthenticationPage(props: {
+             <LoginForm
+               enabledProviders={enabledProviders}
+               useGoogleOauthEmulator={isGoogleOauthEmulationEnabled()}
+-              connectGmail={isDesktopGoogleOauth()}
++              connectGmail={isDesktopGoogleOauth() || !!brokerOrigin()}
+             />
+           </Suspense>
+         </div>
+diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
+new file mode 100644
+index 0000000..f85ae75
+--- /dev/null
++++ b/apps/web/app/api/google/broker/authorize/route.ts
+@@ -0,0 +1,125 @@
++import { randomBytes } from "node:crypto";
++import { NextRequest, NextResponse } from "next/server";
++import { env } from "@/env";
++import {
++  BROKER_AUTHORIZE_PATH,
++  BROKER_COOKIE,
++  BROKER_ID,
++  brokerOrigin,
++  installationSecret,
++  localCallback,
++  packBrokerAttempt,
++  unpackBrokerAttempt,
++} from "@/utils/gmail/broker-oauth";
++
++const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
++const response = (payload: object, status = 200) =>
++  NextResponse.json(payload, { status, headers: noStore });
++
++function authorizeLink(value: string) {
++  const url = new URL(value);
++  if (url.origin !== "https://accounts.google.com" ||
++      url.pathname !== "/o/oauth2/v2/auth" || url.username || url.password) {
++    throw new Error("Unexpected Google authorization URL");
++  }
++  return url.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
++}
++
++export async function GET(req: NextRequest) {
++  const origin = brokerOrigin();
++  if (!origin) return response({ error: "not_found" }, 404);
++  const params = req.nextUrl.searchParams;
++  const headers = { Authorization: "Bearer " + installationSecret() };
++  const base = env.NEXT_PUBLIC_BASE_URL;
++  const secure = new URL(base).protocol === "https:";
++
++  if (params.has("attempt")) {
++    const id = params.get("attempt");
++    const pending = unpackBrokerAttempt(req.cookies.get(BROKER_COOKIE)?.value);
++    if (!id || !BROKER_ID.test(id) || pending?.id !== id) {
++      return response({ error: "This sign-in attempt has expired." }, 404);
++    }
++    try {
++      const check = await fetch(origin + "/v1/google/attempts/" + id, {
++        headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
++      });
++      if (check.status === 404) return response({ error: "This sign-in attempt has expired." }, 404);
++      if (!check.ok) return response({ status: "pending" }, 503);
++      const { status } = await check.json();
++      if (status === "pending") return response({ status });
++      if (status !== "ready" && status !== "denied") return response({ error: "Google sign-in is unavailable." }, 502);
++      const query = new URLSearchParams({ state: pending.state });
++      if (status === "ready") query.set("code", id);
++      else query.set("error", "access_denied");
++      const complete = response({ next: pending.path + "?" + query });
++      complete.cookies.set(BROKER_COOKIE, "", { httpOnly: true, secure, path: BROKER_AUTHORIZE_PATH, maxAge: 0 });
++      return complete;
++    } catch {
++      return response({ status: "pending" }, 503);
++    }
++  }
++
++  const challenge = params.get("code_challenge") || "";
++  const state = params.get("state") || "";
++  const redirect = params.get("redirect_uri") || "";
++  if (!BROKER_ID.test(challenge) || params.get("code_challenge_method") !== "S256" ||
++      !state || state.length > 1800 || !redirect) {
++    return response({ error: "Invalid Google sign-in attempt." }, 400);
++  }
++  let path: string;
++  try {
++    path = localCallback(redirect, base);
++  } catch {
++    return response({ error: "Invalid local Google callback." }, 400);
++  }
++  try {
++    const start = await fetch(origin + "/v1/google/attempts", {
++      method: "POST",
++      headers: { ...headers, "Content-Type": "application/json" },
++      body: JSON.stringify({ challenge, scopes: (params.get("scope") || "").split(/\s+/).filter(Boolean) }),
++      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
++    });
++    if (!start.ok) return response({ error: "Google sign-in is unavailable." }, 502);
++    const { id, authorization } = await start.json();
++    if (typeof id !== "string" || !BROKER_ID.test(id)) throw new Error("Invalid broker response");
++    const link = authorizeLink(authorization);
++    const nonce = randomBytes(18).toString("base64url");
++    const page = new NextResponse(`<!doctype html>
++<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Connect Gmail</title><main><h1>Connect Gmail</h1>
++<p><a href="${link}" target="_blank" rel="noopener noreferrer">Continue with Google</a></p>
++<p id="status" role="status">Return to this tab after granting access.</p></main>
++<script nonce="${nonce}">
++(async function () {
++  const status = document.getElementById("status");
++  for (let i = 0; i < 150; i++) {
++    await new Promise(resolve => setTimeout(resolve, 2000));
++    try {
++      const response = await fetch("?attempt=${id}", { cache: "no-store" });
++      const result = await response.json();
++      if (result.next &&
++          /^\\/api\\/(auth\\/(oauth2\\/)?callback\\/google|google\\/linking\\/callback)\\?/.test(result.next)) {
++        window.location.replace(result.next);
++        return;
++      }
++      if (result.error) { status.textContent = result.error; return; }
++    } catch {}
++  }
++  status.textContent = "This sign-in attempt has expired. Return to Inbox to try again.";
++})();
++</script></html>`, {
++      headers: {
++        ...noStore,
++        "Content-Type": "text/html; charset=utf-8",
++        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
++        "X-Content-Type-Options": "nosniff",
++      },
++    });
++    page.cookies.set(BROKER_COOKIE, packBrokerAttempt({ id, path, state }), {
++      httpOnly: true, secure, sameSite: "lax", path: BROKER_AUTHORIZE_PATH, maxAge: 300,
++    });
++    return page;
++  } catch {
++    return response({ error: "Google sign-in is unavailable." }, 502);
++  }
++}
+diff --git a/apps/web/app/api/google/calendar/auth-url/route.ts b/apps/web/app/api/google/calendar/auth-url/route.ts
+index 63833b6..62eb0af 100644
+--- a/apps/web/app/api/google/calendar/auth-url/route.ts
++++ b/apps/web/app/api/google/calendar/auth-url/route.ts
+@@ -4,6 +4,7 @@ import { getCalendarOAuth2Client } from "@/utils/calendar/client";
+ import { CALENDAR_STATE_COOKIE_NAME } from "@/utils/calendar/constants";
+ import { CALENDAR_SCOPES } from "@/utils/gmail/scopes";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -32,7 +33,7 @@ const getAuthUrl = ({ emailAccountId }: { emailAccountId: string }) => {
+ export const GET = withEmailAccount(
+   "google/calendar/auth-url",
+   async (request) => {
+-    if (isDesktopGoogleOauth()) {
++    if (isDesktopGoogleOauth() || brokerOrigin()) {
+       return NextResponse.json(
+         { error: "Desktop Google OAuth only supports Gmail", isKnownError: true },
+         { status: 403 },
+diff --git a/apps/web/app/api/google/drive/auth-url/route.ts b/apps/web/app/api/google/drive/auth-url/route.ts
+index b92ca6e..2269f73 100644
+--- a/apps/web/app/api/google/drive/auth-url/route.ts
++++ b/apps/web/app/api/google/drive/auth-url/route.ts
+@@ -6,6 +6,7 @@ import {
+ } from "@/utils/drive/client";
+ import { DRIVE_STATE_COOKIE_NAME } from "@/utils/drive/constants";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -16,7 +17,7 @@ export type GetDriveAuthUrlResponse = { url: string };
+ export const GET = withEmailAccount(
+   "google/drive/auth-url",
+   async (request) => {
+-    if (isDesktopGoogleOauth()) {
++    if (isDesktopGoogleOauth() || brokerOrigin()) {
+       return NextResponse.json(
+         { error: "Desktop Google OAuth only supports Gmail", isKnownError: true },
+         { status: 403 },
+diff --git a/apps/web/app/api/google/linking/callback/route.ts b/apps/web/app/api/google/linking/callback/route.ts
+index d58bd6e..1c27dee 100644
+--- a/apps/web/app/api/google/linking/callback/route.ts
++++ b/apps/web/app/api/google/linking/callback/route.ts
+@@ -37,6 +37,7 @@ import {
+   desktopGoogleLinkVerifier,
+   isDesktopGoogleOauth,
+ } from "@/utils/gmail/desktop-oauth";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ 
+ export const GET = withError("google/linking/callback", async (request) => {
+   const actorUserId = (await auth(request.headers))?.user.id ?? null;
+@@ -113,7 +114,7 @@ export const GET = withError("google/linking/callback", async (request) => {
+   const googleAuth = getLinkingOAuth2Client();
+ 
+   try {
+-    const { tokens } = isDesktopGoogleOauth()
++    const { tokens } = isDesktopGoogleOauth() || brokerOrigin()
+       ? await googleAuth.getToken({
+           code,
+           codeVerifier: desktopGoogleLinkVerifier(
+@@ -538,12 +539,17 @@ async function getGoogleProfilePayload({
+   tokens: GoogleTokens;
+   logger: Parameters<typeof handleOAuthCallbackError>[0]["logger"];
+ }) {
+-  if (isGoogleOauthEmulationEnabled()) {
++  const broker = !!brokerOrigin();
++  if (isGoogleOauthEmulationEnabled() || broker) {
+     if (!tokens.access_token) {
+       throw new SafeError("Missing access_token from Google response");
+     }
+ 
+-    return fetchGoogleOpenIdProfile(tokens.access_token);
++    const profile = await fetchGoogleOpenIdProfile(tokens.access_token);
++    if (broker && profile.email_verified !== true) {
++      throw new SafeError("Google did not verify this mailbox address.");
++    }
++    return profile;
+   }
+ 
+   if (!tokens.id_token) {
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 848e8ce..002d2da 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -37,6 +37,7 @@ import {
+   desktopGoogleProvider,
+   isDesktopGoogleOauth,
+ } from "@/utils/gmail/desktop-oauth";
++import { brokerGoogleProvider, brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import {
+   fetchGoogleOpenIdProfile,
+   getGoogleOauthDiscoveryUrl,
+@@ -84,6 +85,7 @@ const renamedAuthUsers = new WeakMap<
+ const EMAIL_ALREADY_LINKED_ERROR = "email_already_linked";
+ const useGoogleOauthEmulator = isGoogleOauthEmulationEnabled();
+ const useGoogleDesktopClient = isDesktopGoogleOauth();
++const useGoogleBroker = !!brokerOrigin();
+ const useMicrosoftOauthEmulator = isMicrosoftEmulationEnabled();
+ 
+ // Register only configured OAuth providers so clients can't start disabled
+@@ -110,7 +112,7 @@ const desktopAuthOrigins = env.DESKTOP_AUTH_ORIGIN
+   ? [env.DESKTOP_AUTH_ORIGIN]
+   : [];
+ const googleSocialProvider =
+-  googleLoginEnabled && !useGoogleOauthEmulator && !useGoogleDesktopClient
++  googleLoginEnabled && !useGoogleBroker && !useGoogleOauthEmulator && !useGoogleDesktopClient
+     ? {
+         clientId: env.GOOGLE_CLIENT_ID,
+         clientSecret: env.GOOGLE_CLIENT_SECRET,
+@@ -186,10 +188,17 @@ const appleSocialProvider = appleLoginEnabled
+     }
+   : null;
+ const genericOauthConfig: GenericOAuthConfig[] = [
+-  ...(googleLoginEnabled && useGoogleDesktopClient
++  ...(googleLoginEnabled && useGoogleBroker
++    ? [brokerGoogleProvider(
++        env.NEXT_PUBLIC_BASE_URL,
++        GMAIL_REQUIRED_SCOPES,
++        fetchGoogleOpenIdProfile,
++      )]
++    : []),
++  ...(googleLoginEnabled && useGoogleDesktopClient && !useGoogleBroker
+     ? [desktopGoogleProvider(env.GOOGLE_CLIENT_ID, GMAIL_REQUIRED_SCOPES)]
+     : []),
+-  ...(googleLoginEnabled && useGoogleOauthEmulator && !useGoogleDesktopClient
++  ...(googleLoginEnabled && useGoogleOauthEmulator && !useGoogleDesktopClient && !useGoogleBroker
+     ? [
+         {
+           providerId: "google",
+diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
+new file mode 100644
+index 0000000..384b91f
+--- /dev/null
++++ b/apps/web/utils/gmail/broker-oauth.ts
+@@ -0,0 +1,131 @@
++import { createHmac, timingSafeEqual } from "node:crypto";
++
++export const BROKER_CLIENT_ID = "microstacks-inbox";
++export const BROKER_AUTHORIZE_PATH = "/api/google/broker/authorize";
++export const BROKER_COOKIE = "inbox_google_broker_attempt";
++export const BROKER_ID = /^[A-Za-z0-9_-]{43}$/;
++
++const callbackPaths = new Set([
++  "/api/auth/oauth2/callback/google",
++  "/api/auth/callback/google",
++  "/api/google/linking/callback",
++]);
++
++export function brokerOrigin() {
++  if (!process.env.INBOX_GOOGLE_BROKER_URL) return undefined;
++  if (process.env.INBOX_GOOGLE_DESKTOP_OAUTH === "1" ||
++      process.env.GOOGLE_BASE_URL || process.env.OAUTH_PROXY_URL ||
++      process.env.IS_OAUTH_PROXY_SERVER === "true") {
++    throw new Error("Inbox broker mode cannot be combined with Desktop OAuth, Google emulation, or the preview proxy");
++  }
++  const url = new URL(process.env.INBOX_GOOGLE_BROKER_URL);
++  if (url.protocol !== "https:" || url.href !== url.origin + "/") {
++    throw new Error("INBOX_GOOGLE_BROKER_URL must be an HTTPS origin");
++  }
++  return url.origin;
++}
++
++// This credential is unique per Inbox and cannot expose or replace AUTH_SECRET.
++export function installationSecret() {
++  const secret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET;
++  if (!secret || secret.length < 32) {
++    throw new Error("Broker mode requires an installation-specific AUTH_SECRET");
++  }
++  return createHmac("sha256", secret)
++    .update("microstacks/inbox-google-broker/installation/v1")
++    .digest("base64url");
++}
++
++export function brokerTokenUrl() {
++  const origin = brokerOrigin();
++  return origin && origin + "/v1/google/token";
++}
++
++export function brokerAuthorizeUrl(base: string) {
++  return new URL(BROKER_AUTHORIZE_PATH, base).href;
++}
++
++export function brokerGoogleProvider(
++  base: string,
++  scopes: readonly string[],
++  profile: (token: string) => Promise<{
++    sub: string; email: string; email_verified?: boolean; name?: string; picture?: string | null;
++  }>,
++) {
++  return {
++    providerId: "google",
++    name: "Google",
++    authorizationUrl: brokerAuthorizeUrl(base),
++    tokenUrl: brokerTokenUrl(),
++    clientId: BROKER_CLIENT_ID,
++    clientSecret: installationSecret(),
++    tokenEndpointAuth: { method: "client_secret_post" as const },
++    scopes: ["openid", ...scopes],
++    pkce: true,
++    async getUserInfo(tokens: { accessToken?: string }) {
++      if (!tokens.accessToken) return null;
++      const user = await profile(tokens.accessToken);
++      if (user.email_verified !== true) return null;
++      return {
++        id: user.sub,
++        sub: user.sub,
++        email: user.email,
++        emailVerified: true,
++        name: user.name || user.email,
++        image: user.picture ?? undefined,
++      };
++    },
++  };
++}
++
++export function brokerGoogleClient(base: string, redirectUri?: string) {
++  const tokenUrl = brokerTokenUrl();
++  if (!tokenUrl) return undefined;
++  return {
++    clientId: BROKER_CLIENT_ID,
++    clientSecret: installationSecret(),
++    redirectUri,
++    endpoints: {
++      oauth2AuthBaseUrl: brokerAuthorizeUrl(base),
++      oauth2TokenUrl: tokenUrl,
++    },
++  };
++}
++
++export function localCallback(value: string, base: string) {
++  const url = new URL(value);
++  if (
++    url.origin !== new URL(base).origin ||
++    url.username || url.password || url.search || url.hash ||
++    !callbackPaths.has(url.pathname)
++  ) {
++    throw new Error("Invalid local Google callback");
++  }
++  return url.pathname;
++}
++
++type Attempt = { id: string; path: string; state: string };
++export function packBrokerAttempt(attempt: Attempt) {
++  const data = Buffer.from(JSON.stringify(attempt)).toString("base64url");
++  return data + "." + sign(data);
++}
++
++function sign(data: string) {
++  return createHmac("sha256", installationSecret())
++    .update("microstacks/inbox-google-broker/attempt/v1\0")
++    .update(data)
++    .digest("base64url");
++}
++
++export function unpackBrokerAttempt(cookie?: string): Attempt | undefined {
++  if (!cookie || cookie.length > 3200) return;
++  const [data, signature, extra] = cookie.split(".");
++  if (!data || !signature || extra !== undefined || !BROKER_ID.test(signature)) return;
++  if (!timingSafeEqual(Buffer.from(sign(data)), Buffer.from(signature))) return;
++  try {
++    const value = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
++    if (BROKER_ID.test(value.id) && callbackPaths.has(value.path) && typeof value.state === "string") return value;
++  } catch {
++    return;
++  }
++}
+diff --git a/apps/web/utils/gmail/client.ts b/apps/web/utils/gmail/client.ts
+index bfe1236..6706c67 100644
+--- a/apps/web/utils/gmail/client.ts
++++ b/apps/web/utils/gmail/client.ts
+@@ -7,6 +7,7 @@ import { SCOPES } from "@/utils/gmail/scopes";
+ import { SafeError } from "@/utils/error";
+ import { classifyEmailAccountProviderIssue } from "@/utils/email/provider-health";
+ import { env } from "@/env";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import {
+   getGoogleGmailApiRootUrl,
+   getGoogleOauthClientOptions,
+@@ -89,13 +90,26 @@ export const getGmailClientWithRefresh = async ({
+ 
+   // may throw `invalid_grant` error
+   try {
+-    const tokens = await auth.refreshAccessToken();
++    let replacement: string | undefined;
++    const remember = (fresh: { refresh_token?: string | null }) => {
++      replacement = fresh.refresh_token || undefined;
++    };
++    // The SDK emits the response before replacing its refresh token with the old one.
++    const broker = !!brokerOrigin();
++    if (broker) auth.once("tokens", remember);
++    const tokens = await auth.refreshAccessToken().finally(() => {
++      if (broker) auth.removeListener("tokens", remember);
++    });
+     const newAccessToken = tokens.credentials.access_token;
+ 
+-    if (newAccessToken !== accessToken) {
++    if (replacement && replacement !== refreshToken) {
++      auth.setCredentials({ ...tokens.credentials, refresh_token: replacement });
++    }
++    if (newAccessToken !== accessToken || replacement) {
+       await saveTokens({
+         tokens: {
+           access_token: newAccessToken ?? undefined,
++          ...(replacement && { refresh_token: replacement }),
+           expires_at: tokens.credentials.expiry_date
+             ? Math.floor(tokens.credentials.expiry_date / 1000)
+             : undefined,
+diff --git a/apps/web/utils/gmail/oauth.ts b/apps/web/utils/gmail/oauth.ts
+index baf7cf9..ef8b1e9 100644
+--- a/apps/web/utils/gmail/oauth.ts
++++ b/apps/web/utils/gmail/oauth.ts
+@@ -4,6 +4,7 @@ import {
+   DESKTOP_GOOGLE_ORIGIN,
+   isDesktopGoogleOauth,
+ } from "@/utils/gmail/desktop-oauth";
++import { brokerGoogleClient } from "@/utils/gmail/broker-oauth";
+ 
+ const GOOGLE_DISCOVERY_URL =
+   "https://accounts.google.com/.well-known/openid-configuration";
+@@ -48,6 +49,8 @@ export function getGoogleOauthTokenUrl() {
+ }
+ 
+ export function getGoogleOauthClientOptions(redirectUri?: string) {
++  const broker = brokerGoogleClient(env.NEXT_PUBLIC_BASE_URL, redirectUri);
++  if (broker) return broker;
+   if (isDesktopGoogleOauth()) {
+     return {
+       clientId: env.GOOGLE_CLIENT_ID,
+diff --git a/apps/web/utils/oauth/linking-auth-url.ts b/apps/web/utils/oauth/linking-auth-url.ts
+index 0717a8e..7e51e8d 100644
+--- a/apps/web/utils/oauth/linking-auth-url.ts
++++ b/apps/web/utils/oauth/linking-auth-url.ts
+@@ -2,6 +2,7 @@ import { getLinkingOAuth2Client } from "@/utils/gmail/client";
+ import { REQUIRED_SCOPES, SCOPES } from "@/utils/gmail/scopes";
+ import { getLinkingOAuth2Url } from "@/utils/outlook/client";
+ import { env } from "@/env";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import {
+   desktopGoogleLinkChallenge,
+   desktopGoogleLinkVerifier,
+@@ -23,8 +24,8 @@ export function getAccountLinkingAuthorizationUrl({
+     return url.toString();
+   }
+ 
+-  const desktop = isDesktopGoogleOauth();
+-  const scopes = desktop ? REQUIRED_SCOPES : SCOPES;
++  const localGoogle = isDesktopGoogleOauth() || !!brokerOrigin();
++  const scopes = localGoogle ? REQUIRED_SCOPES : SCOPES;
+   const url = new URL(
+     getLinkingOAuth2Client().generateAuthUrl({
+       access_type: "offline",
+@@ -34,7 +35,7 @@ export function getAccountLinkingAuthorizationUrl({
+       ...(loginHint && { login_hint: loginHint }),
+     }),
+   );
+-  if (desktop) {
++  if (localGoogle) {
+     const verifier = desktopGoogleLinkVerifier(
+       state,
+       env.AUTH_SECRET || env.NEXTAUTH_SECRET,
+diff --git a/apps/web/utils/oauth/provider-config.ts b/apps/web/utils/oauth/provider-config.ts
+index 0cbc895..ecd59da 100644
+--- a/apps/web/utils/oauth/provider-config.ts
++++ b/apps/web/utils/oauth/provider-config.ts
+@@ -1,5 +1,6 @@
+ import { env } from "@/env";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
++import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ 
+ function isConfiguredValue(value: string | undefined) {
+   if (!value) return false;
+@@ -14,6 +15,7 @@ function isConfiguredValue(value: string | undefined) {
+ }
+ 
+ export function hasGoogleOauthConfig() {
++  if (brokerOrigin()) return true;
+   return (
+     isConfiguredValue(env.GOOGLE_CLIENT_ID) &&
+     (isDesktopGoogleOauth() || isConfiguredValue(env.GOOGLE_CLIENT_SECRET))

@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from prepare_desktop import configured_manifest, downloaded_client_id
+from prepare_desktop import broker_manifest, configured_manifest, downloaded_client_id
 from prepare_desktop import main as prepare_desktop
 
 
@@ -137,6 +137,23 @@ class ManifestTests(unittest.TestCase):
         configured = configured_manifest(root, image)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], publisher)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
+
+    def test_broker_manifest_uses_no_publisher_secrets(self):
+        image = f"microstacks/inbox-zero@sha256:{'a' * 64}"
+        configured = broker_manifest(load(".block"), image,
+                                     "https://auth.example.com/",
+                                     "http://inbox.microstacks.local")
+        settings = env(configured)
+        self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", settings)
+        self.assertNotIn("INBOX_GOOGLE_DESKTOP_CLIENT_ID", settings)
+        self.assertEqual(settings["GOOGLE_CLIENT_SECRET"], "unconfigured")
+        self.assertEqual(settings["INBOX_GOOGLE_BROKER_URL"], "https://auth.example.com")
+        self.assertEqual(settings["AUTH_URL"], "http://inbox.microstacks.local")
+        self.assertEqual(settings["AUTH_URL"], settings["NEXT_PUBLIC_BASE_URL"])
+        self.assertEqual(settings["AUTH_SECRET"], env(load(".block"))["AUTH_SECRET"])
+        with self.assertRaises(ValueError):
+            broker_manifest(load(".block"), image, "http://auth.example.com",
+                            settings["AUTH_URL"])
 
     def test_configure_command_accepts_the_client_id_as_an_environment_variable(self):
         client_id = "1234-override.apps.googleusercontent.com"

@@ -46,6 +46,10 @@ Keep the tunnel open during sign-in and use the loopback URL in your browser.
 See the [desktop OAuth release guide](docs/google-desktop.md) for
 publisher build and verification steps.
 
+To use Inbox at a local hostname or another host address without a
+browser-loopback tunnel, build and configure the optional
+[Google OAuth broker](docs/google-broker.md).
+
 ## Model
 
 The image packages the pinned GGUF artifacts from
