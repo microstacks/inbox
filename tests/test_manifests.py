@@ -44,6 +44,11 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(block["link"], "inbox/secrets")
         self.assertEqual(load("redis-http/.block")["endpoints"][0]["virtual"], 8079)
 
+    def test_redis_http_declares_its_startup_command(self):
+        block = load("redis-http/.block")
+        self.assertEqual(block["command"], ["/app/_build/prod/rel/prod/bin/prod"])
+        self.assertEqual(block["args"], ["start"])
+
     def test_startup_secret_keys_and_database_credentials(self):
         provider = load("secrets/.block")
         with tempfile.TemporaryDirectory() as directory:

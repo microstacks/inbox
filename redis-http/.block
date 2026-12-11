@@ -5,6 +5,8 @@
   "path": "/redis-http",
   "rank": 2,
   "image": {"name": "hiett/serverless-redis-http@sha256:5b0bb9239fce53abf87b2018a7a0deb9ec7bd900c5360738fe5fbeeb426f9150"},
+  "command": ["/app/_build/prod/rel/prod/bin/prod"],
+  "args": ["start"],
   "env": [
     {"key": "com.microstacks.block.bind", "value": "true"},
     {"key": "com.microstacks.require.endpoint", "value": "127.0.0.1:6379"},
