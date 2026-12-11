@@ -1,0 +1,42 @@
+name: Build broker-enabled Inbox images
+
+on:
+  push:
+    branches: [codex/inbox-broker-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: amd64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      ARCH: ${{ matrix.arch }}
+      TAG: microstacks/inbox-zero:broker-cbbd824-v1-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare pinned upstream source
+        run: |
+          mkdir -p "$RUNNER_TEMP/inbox-source"
+          python3 -c 'import sys; from pathlib import Path; from prepare_desktop import checkout; checkout(Path(sys.argv[1]))' "$RUNNER_TEMP/inbox-source"
+      - name: Build native image
+        run: |
+          docker buildx build --platform "linux/$ARCH" --load --tag "$TAG" \
+            --label org.opencontainers.image.revision=cbbd824a8bdb8c59d979d920094589c84be60ea7 \
+            --file "$RUNNER_TEMP/inbox-source/docker/Dockerfile.local" "$RUNNER_TEMP/inbox-source"
+          docker run --rm --entrypoint node "$TAG" --version
+          docker image save --output "$RUNNER_TEMP/inbox-$ARCH.tar" "$TAG"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inbox-${{ matrix.arch }}
+          path: ${{ runner.temp }}/inbox-${{ matrix.arch }}.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
