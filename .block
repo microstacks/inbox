@@ -3,9 +3,9 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "feb12d5fd777ca53ae5072c676c34159",
+  "hash": "34216bed4df2c3be413934f076275cd9",
   "rank": 1,
-  "image": {"name": "microstacks/inbox-zero@sha256:1b0f813e83226fcd418d5a869773f0a9dd3a9946e3e3ba1dc60a4f1b437006d7"},
+  "image": {"name": "microstacks/inbox-zero@sha256:adcf47a7adb3463c471518ebc240893c204aad68d34279d85398c0af51c7668d"},
   "command": ["/bin/sh"],
   "args": ["-ec", "# Preserve shell variables through Overlay's argument expansion.\nif [ -f /run/inbox-zero/oauth.env ]; then\n  while IFS='=' read -r key value || [ -n \"\\$key\" ]; do\n    case \"\\$key\" in\n      GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|AUTH_ALLOWED_EMAILS|GOOGLE_PUBSUB_TOPIC_NAME) export \"\\$key=\\$value\" ;;\n      INBOX_PUBLIC_URL) export AUTH_URL=\"\\$value\" NEXT_PUBLIC_BASE_URL=\"\\$value\" ;;\n    esac\n  done < /run/inbox-zero/oauth.env\nfi\nif [ \"\\${INBOX_GOOGLE_DESKTOP_OAUTH:-0}\" = 1 ]; then\n  export GOOGLE_CLIENT_ID=\"\\${INBOX_GOOGLE_DESKTOP_CLIENT_ID:?Missing desktop OAuth client ID}\"\n  export GOOGLE_CLIENT_SECRET=unconfigured\n  export AUTH_URL=http://127.0.0.1 NEXT_PUBLIC_BASE_URL=http://127.0.0.1\nfi\nexec /app/docker/scripts/start.sh"],
   "env": [
