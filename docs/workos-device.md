@@ -26,6 +26,20 @@ and [Connect device authorization](https://workos.com/docs/authkit/cli-auth#conn
 
 ## Publish the Inbox stack
 
+In **Settings > Secrets and variables > Actions**, set the variable
+`DOCKERHUB_USERNAME` and the secret `DOCKERHUB_TOKEN` with write access to
+`microstacks/inbox-zero`. Push the `workos-device` preview branch to start
+**Publish Inbox image**. Once the workflow is on the default branch, it
+can also be started manually with **Run workflow**. The workflow builds
+on native ARM64 and AMD64 runners, publishes a verified combined digest,
+and pins it on the branch it built. Uncheck **Commit the verified image
+pin to this branch** on manual runs to publish without changing the stack.
+The run summary shows the exact Mac deploy command after the pin is pushed.
+If branch protection rejects the bot's commit, use the published digest
+to make the pin through the normal review process.
+
+### Manual build
+
 Build the patched Inbox image using `prepare_desktop.py publish-image`.
 For an Apple Silicon test build, use `--platform linux/arm64`. Then build
 `startup/Dockerfile` for the same platform with `BASE_IMAGE` set to the
