@@ -251,9 +251,13 @@ test("Inbox's relay resumes the original local callback without exposing tokens"
   assert.deepEqual(done, { next: "/api/google/linking/callback?state=original-inbox-state&code=" + id });
 });
 
-test("Inbox opens consent on HTTP and resumes only in the initiating session", {
-  skip: !process.env.NEXT_TEST_ROOT,
-}, async (t) => {
+for (const scheme of ["http", "https"]) {
+  test(`Inbox opens consent on ${scheme} and resumes only in the initiating session`, {
+    skip: !process.env.NEXT_TEST_ROOT,
+  }, (t) => exerciseInboxHandoff(t, `${scheme}://inbox.microstacks.local`));
+}
+
+async function exerciseInboxHandoff(t, local) {
   const origin = "https://stackhub.example";
   delete process.env.INBOX_GOOGLE_BROKER_URL;
   process.env.INBOX_WORKOS_PIPES_ORIGIN = origin;
@@ -264,7 +268,7 @@ test("Inbox opens consent on HTTP and resumes only in the initiating session", {
   const require = createRequire(resolve(process.env.NEXT_TEST_ROOT, "package.json"));
   const next = pathToFileURL(require.resolve("next/server")).href;
   const mocks = new Map([
-    ["@/env", `export const env = {NEXT_PUBLIC_BASE_URL: ${JSON.stringify(inbox)}, AUTH_SECRET: process.env.AUTH_SECRET};`],
+    ["@/env", `export const env = {NEXT_PUBLIC_BASE_URL: ${JSON.stringify(local)}, AUTH_SECRET: process.env.AUTH_SECRET};`],
     ["@/utils/auth", `export const auth = async h => {const id=h.get('x-fixture-user');return id && {user:{id},session:{token:h.get('x-fixture-session') || id}}}`],
     ["@/utils/gmail/pipes-proof", "export const loadPipesProof = async id => id === 'alice' ? 'fixture-workos-access-token' : null;"],
   ]);
@@ -284,7 +288,7 @@ test("Inbox opens consent on HTTP and resumes only in the initiating session", {
   const { generateSignedOAuthState } = await import(sourceModule("@/utils/oauth/state").url);
   const { GOOGLE_LINKING_STATE_COOKIE_NAME } = await import(sourceModule("@/utils/gmail/constants").url);
   const route = pathToFileURL(resolve(source, "app/api/google/broker/authorize/route.ts"));
-  route.search = "?pipes";
+  route.searchParams.set("pipes", new URL(local).protocol);
   const { GET } = await import(route.href);
   const id = randomBytes(32).toString("base64url");
   const challenge = randomBytes(32).toString("base64url");
@@ -304,16 +308,16 @@ test("Inbox opens consent on HTTP and resumes only in the initiating session", {
     assert.equal(input, origin + "/api/inbox/gmail/v1/google/attempts/" + id);
     return Response.json({ status });
   });
-  const entry = new URL(adapter.BROKER_AUTHORIZE_PATH, inbox);
+  const entry = new URL(adapter.BROKER_AUTHORIZE_PATH, local);
   entry.search = new URLSearchParams({ code_challenge: challenge, code_challenge_method: "S256",
-    scope: "openid email", redirect_uri: inbox + "/api/google/linking/callback", state });
+    scope: "openid email", redirect_uri: local + "/api/google/linking/callback", state });
   const request = (user, cookie, session) => GET(new NextRequest(entry, { headers: {
     ...(user && { "x-fixture-user": user }), ...(cookie && { cookie }), ...(session && { "x-fixture-session": session }),
   } }));
   assert.equal((await request()).status, 401);
   assert.equal((await request("bob", stateCookie)).status, 403);
   const originalRedirect = entry.searchParams.get("redirect_uri");
-  entry.searchParams.set("redirect_uri", inbox + "/api/auth/oauth2/callback/google");
+  entry.searchParams.set("redirect_uri", local + "/api/auth/oauth2/callback/google");
   assert.equal((await request("alice")).status, 400);
   entry.searchParams.set("redirect_uri", originalRedirect);
   assert.equal((await request("alice")).status, 403);
@@ -328,8 +332,9 @@ test("Inbox opens consent on HTTP and resumes only in the initiating session", {
   assert.match(html, /document\.forms\[0\]\.submit\(\)/);
   assert.ok(!html.includes(state) && !html.includes("fixture-workos-access-token"));
   const setCookie = page.headers.getSetCookie()[0];
-  assert.match(setCookie, /HttpOnly; SameSite=Lax/i);
-  assert.doesNotMatch(setCookie, /; Secure/i);
+  assert.match(setCookie, /; HttpOnly/i);
+  assert.match(setCookie, /; SameSite=Lax/i);
+  assert.equal(/; Secure/i.test(setCookie), local.startsWith("https:"));
   const cookie = setCookie.split(";")[0];
   entry.search = new URLSearchParams({ attempt: id });
   assert.equal((await request("alice", cookie)).status, 404);
@@ -341,15 +346,15 @@ test("Inbox opens consent on HTTP and resumes only in the initiating session", {
   const complete = await request("alice", cookie);
   assert.equal(complete.status, 303);
   const location = new URL(complete.headers.get("location"));
-  assert.equal(location.origin, inbox);
+  assert.equal(location.origin, local);
   assert.equal(location.pathname, "/api/google/linking/callback");
   assert.equal(location.searchParams.get("state"), state);
   assert.equal(location.searchParams.get("code"), id);
   assert.match(complete.headers.getSetCookie()[0], /Max-Age=0/);
   assert.throws(() => adapter.brokerConsentUrl("https://lookalike.example/api/inbox/gmail/authorize/" + id, id));
-  assert.equal(adapter.brokerGoogleClient(inbox).endpoints.oauth2TokenUrl, origin + "/api/inbox/gmail/v1/google/token");
+  assert.equal(adapter.brokerGoogleClient(local).endpoints.oauth2TokenUrl, origin + "/api/inbox/gmail/v1/google/token");
   assert.equal(requests, 3);
-});
+}
 
 test("the Google SDK exchanges and refreshes using the same opaque Pipes handle", { skip: !googleSdk }, async (t) => {
   const require = createRequire(resolve(googleSdk, "package.json"));

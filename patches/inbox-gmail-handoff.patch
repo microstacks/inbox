@@ -115,7 +115,7 @@ index f9b6237..dd86da2 100644
  <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
  <title>Connect Gmail</title><main><h1>Connect Gmail</h1>
 diff --git a/apps/web/app/api/google/linking/auth-url/route.ts b/apps/web/app/api/google/linking/auth-url/route.ts
-index b6f04b5..7c952fd 100644
+index b6f04b5..e6a153d 100644
 --- a/apps/web/app/api/google/linking/auth-url/route.ts
 +++ b/apps/web/app/api/google/linking/auth-url/route.ts
 @@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
@@ -127,14 +127,16 @@ index b6f04b5..7c952fd 100644
  import { getAccountLinkingAuthorizationUrl } from "@/utils/oauth/linking-auth-url";
  import { hasActiveAccountLinkingUser } from "@/utils/oauth/account-linking";
  import { findReconnectTarget } from "@/utils/oauth/reconnect-target";
-@@ -95,7 +97,10 @@ export const GET = withAuth("google/linking/auth-url", async (request) => {
+@@ -95,7 +97,12 @@ export const GET = withAuth("google/linking/auth-url", async (request) => {
    response.cookies.set(
      GOOGLE_LINKING_STATE_COOKIE_NAME,
      state,
 -    oauthStateCookieOptions,
 +    {
 +      ...oauthStateCookieOptions,
-+      ...(usesInboxGmailHandoff(env.NEXT_PUBLIC_BASE_URL) && { secure: false }),
++      ...(usesInboxGmailHandoff(env.NEXT_PUBLIC_BASE_URL) && {
++        secure: new URL(env.NEXT_PUBLIC_BASE_URL).protocol === "https:",
++      }),
 +    },
    );
  
@@ -211,7 +213,7 @@ index 1c27dee..abea21b 100644
        existingAccountId: existingAccount?.id || null,
        hasEmailAccount: !!existingAccount?.emailAccount,
 diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
-index 6c63c52..fc30c4b 100644
+index 6c63c52..03657a6 100644
 --- a/apps/web/utils/gmail/broker-oauth.ts
 +++ b/apps/web/utils/gmail/broker-oauth.ts
 @@ -16,6 +16,12 @@ export function usesWorkosGmailPipes() {
@@ -221,7 +223,7 @@ index 6c63c52..fc30c4b 100644
 +export function usesInboxGmailHandoff(base: string) {
 +  const origin = new URL(base).origin;
 +  return usesWorkosGmailPipes() &&
-+    (origin === "http://inbox.microstacks.local" || origin === "http://127.0.0.1");
++    (origin === "http://inbox.microstacks.local" || origin === "https://inbox.microstacks.local" || origin === "http://127.0.0.1");
 +}
 +
  export function brokerOrigin() {

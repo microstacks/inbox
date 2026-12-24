@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "type": "gateway",
+  "image": {"name": "caddy", "version": "2"},
+  "command": ["caddy"],
+  "args": ["reverse-proxy", "--from", "https://inbox.microstacks.local", "--to", "127.0.0.1:80", "--internal-certs", "--disable-redirects"],
+  "env": [{"key": "com.microstacks.block.bind", "value": "true"}],
+  "endpoints": [{"port": 443, "protocol": "tcp"}],
+  "volumes": [{"type": "volume", "source": "inbox-zero-tls", "target": "/data"}],
+  "mode": "relative",
+  "health": {"disabled": true}
+}

@@ -62,3 +62,20 @@ Use the actual staging backend origin in place of the example when it differs.
 On the Mac, sign in with StackHub and use **Connect Gmail** inside Inbox.
 Confirm the selected mailbox loads, then verify a background sync after the
 first Google access token has expired.
+
+## Local HTTPS on macOS
+
+Inbox's Mail view requires a secure browser origin for its local mailbox cache.
+For a local HTTPS deployment of `inbox.microstacks.local`, use
+`startup/local-https.stack` as `.stack` and generate `.block` with the same
+published image and `--public-url https://inbox.microstacks.local`. This sets
+both `AUTH_URL` and `NEXT_PUBLIC_BASE_URL`. Do not change the shared Gmail
+callback in WorkOS. The staging backend must report `https_handoff: true` at
+`/api/inbox/gmail/health`.
+
+Caddy issues a local certificate and stores its CA in the separate
+`inbox-zero-tls` volume. Trust only this router's public CA certificate on
+the Mac, scoped to SSL for `inbox.microstacks.local`. Never copy its private
+key out of Sandbox. Keep the same Vector Map name and do not remove the
+existing Inbox volumes. The browser will need a new Inbox session at the
+HTTPS origin; connecting Gmail does not require a second sign-in.

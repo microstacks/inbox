@@ -154,6 +154,21 @@ class ManifestTests(unittest.TestCase):
         self.assertNotIn("INBOX_GOOGLE_DESKTOP_CLIENT_ID", settings)
         self.assertEqual(settings["GOOGLE_CLIENT_SECRET"], "unconfigured")
 
+    def test_local_https_router_and_pipes_origin_match(self):
+        router = load("startup/local-https.stack")
+        public_url = "https://inbox.microstacks.local"
+        self.assertEqual(router["args"][router["args"].index("--from") + 1], public_url)
+        self.assertIn("--internal-certs", router["args"])
+        self.assertEqual(router["endpoints"], [{"port": 443, "protocol": "tcp"}])
+        self.assertEqual(router["volumes"], [
+            {"type": "volume", "source": "inbox-zero-tls", "target": "/data"}
+        ])
+        root = broker_manifest(load(".block"), f"microstacks/inbox-zero@sha256:{'a' * 64}",
+                               "https://stackhub.example.com", public_url,
+                               "https://stackhub-test.authkit.app", "client_inboxtest", pipes=True)
+        self.assertEqual(env(root)["AUTH_URL"], public_url)
+        self.assertEqual(env(root)["NEXT_PUBLIC_BASE_URL"], public_url)
+
     def test_broker_manifest_uses_no_publisher_secrets(self):
         image = f"microstacks/inbox-zero@sha256:{'a' * 64}"
         configured = broker_manifest(load(".block"), image,
