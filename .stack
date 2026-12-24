@@ -1,11 +1,42 @@
 {
   "version": 1,
   "type": "gateway",
-  "image": {"name": "caddy", "version": "2"},
-  "command": ["caddy"],
-  "args": ["reverse-proxy", "--from", ":80", "--to", "127.0.0.1:80"],
-  "env": [{"key": "com.microstacks.block.bind", "value": "true"}],
-  "endpoints": [{"port": 80, "protocol": "tcp"}],
+  "image": {
+    "name": "caddy",
+    "version": "2"
+  },
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "printf '%s' \"\\$INBOX_SHARED_CADDYFILE\" | base64 -d | exec caddy run --config /dev/stdin --adapter caddyfile"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "INBOX_SHARED_CADDYFILE",
+      "value": "ewoJYWRtaW4gb2ZmCglhdXRvX2h0dHBzIGRpc2FibGVfcmVkaXJlY3RzCn0KCmh0dHBzOi8vaW5ib3gubWljcm9zdGFja3MubG9jYWwgewoJdGxzIGludGVybmFsCglAc2lnbl9pbiBwYXRoIC9sb2dpbgoJQHNpZ25fb3V0IHBhdGggL2xvZ291dAoJQGdtYWlsIHBhdGggL2dvb2dsZQoJQGxvZ291dF9jbGVhbnVwIHBhdGggL3N0YWNraHViL2xvZ291dCAvYXBpL2F1dGgvc2lnbi1vdXQKCUBhc3NldHMgcGF0aCAvX25leHQvc3RhdGljLyogL2Zhdmljb24uaWNvCglAYXBwX2hvbWUgcGF0aCAvCgoJcm91dGUgewoJCWhhbmRsZSBAc2lnbl9pbiB7CgkJCXJld3JpdGUgKiAvYXBpL3N0YWNrL3NoYXJlZC9sb2dpbgoJCQlyZXZlcnNlX3Byb3h5IDEyNy4wLjAuMTo4MAoJCX0KCQloYW5kbGUgQHNpZ25fb3V0IHsKCQkJcmV3cml0ZSAqIC9hcGkvc3RhY2svc2hhcmVkL2xvZ291dAoJCQlyZXZlcnNlX3Byb3h5IDEyNy4wLjAuMTo4MAoJCX0KCQloYW5kbGUgQGxvZ291dF9jbGVhbnVwIHsKCQkJcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAKCQl9CgkJaGFuZGxlIEBhc3NldHMgewoJCQlyZXZlcnNlX3Byb3h5IDEyNy4wLjAuMTo4MAoJCX0KCQloYW5kbGUgL2FwaS9hdXRoL3dvcmtvcy9nYXRld2F5IHsKCQkJcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAKCQl9CgkJZm9yd2FyZF9hdXRoIDEyNy4wLjAuMTo4MCB7CgkJCXVyaSAvYXBpL3N0YWNrL3NoYXJlZC9jaGVjawoJCX0KCQloYW5kbGUgQGdtYWlsIHsKCQkJcmV3cml0ZSAqIC9hcGkvc3RhY2svc2hhcmVkL2dvb2dsZQoJCQlyZXZlcnNlX3Byb3h5IDEyNy4wLjAuMTo4MAoJCX0KCQloYW5kbGUgQGFwcF9ob21lIHsKCQkJcmV3cml0ZSAqIC9jb25uZWN0LW1haWxib3gKCQkJcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAKCQl9CgkJaGFuZGxlIHsKCQkJcmV2ZXJzZV9wcm94eSAxMjcuMC4wLjE6ODAKCQl9Cgl9Cn0K"
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 443,
+      "protocol": "tcp"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "inbox-shared-auth-preview-tls",
+      "target": "/data"
+    }
+  ],
   "mode": "relative",
-  "health": {"disabled": true}
+  "health": {
+    "disabled": true
+  }
 }

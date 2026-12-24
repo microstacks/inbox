@@ -4,12 +4,39 @@
   "name": "redis",
   "path": "/redis-http/redis",
   "rank": 2,
-  "image": {"name": "redis", "version": "7"},
-  "command": ["docker-entrypoint.sh"],
-  "args": ["redis-server", "--appendonly", "yes"],
-  "env": [{"key": "com.microstacks.block.bind", "value": "true"}],
-  "endpoints": [{"port": 6379, "protocol": "tcp"}],
-  "volumes": [{"type": "volume", "source": "inbox-zero-redis", "target": "/data"}],
+  "image": {
+    "name": "redis",
+    "version": "7"
+  },
+  "command": [
+    "docker-entrypoint.sh"
+  ],
+  "args": [
+    "redis-server",
+    "--appendonly",
+    "yes"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 6379,
+      "protocol": "tcp"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "inbox-shared-auth-preview-inbox-zero-redis",
+      "target": "/data"
+    }
+  ],
   "mode": "relative",
-  "health": {"disabled": true}
+  "health": {
+    "disabled": true
+  }
 }

@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "type": "service",
+  "name": "stack-auth",
+  "path": "/stack-auth",
+  "hash": "614280e112b6540fa1acc1562f1769b6",
+  "rank": 2,
+  "image": {
+    "name": "microstacks/stackhub-auth@sha256:f7fed5d405888a48e3e76b39306e12054a5c5c7e2e4bc1cc047fb3dc1c9207d6"
+  },
+  "command": [
+    "node"
+  ],
+  "args": [
+    "/app/main.mjs"
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "STACK_AUTH_PUBLIC_ORIGIN",
+      "value": "https://inbox.microstacks.local"
+    },
+    {
+      "key": "STACK_AUTH_WORKOS_ISSUER",
+      "value": "https://panoramic-conch-67-staging.authkit.app"
+    },
+    {
+      "key": "STACK_AUTH_WORKOS_CLIENT_ID",
+      "value": "client_01MAKDXZQ4YDAZP41R4PP9CPD7"
+    },
+    {
+      "key": "STACK_AUTH_AFTER_LOGOUT",
+      "value": "/stackhub/logout"
+    },
+    {
+      "key": "STACK_AUTH_ROUTER_KEY",
+      "value": "secret://127.0.0.1:7373/internal-api-key"
+    }
+  ],
+  "endpoints": [
+    {
+      "port": 8788,
+      "virtual": 18191,
+      "protocol": "tcp"
+    }
+  ],
+  "mode": "absolute",
+  "health": {
+    "disabled": true
+  }
+}

@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "3c008b5712dae6b15b2f1dae76ff8fa4",
+  "hash": "bc004293b1fcc61db5f6ea8724348638",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:f7696653eba29f94b2536819befa3dc6824f5e8229a11fe90934f846235a5b68"
+    "name": "microstacks/inbox-zero@sha256:2aea6e147b87609870bdee9baff9a7770646acdd12aa9d18a62d3e06205acc7b"
   },
   "command": [
     "/bin/sh"
@@ -22,7 +22,7 @@
     },
     {
       "key": "com.microstacks.require.endpoint",
-      "value": "127.0.0.1:5432,127.0.0.1:8079"
+      "value": "127.0.0.1:5432,127.0.0.1:8079,127.0.0.1:18190,127.0.0.1:18191"
     },
     {
       "key": "HOSTNAME",
@@ -102,11 +102,11 @@
     },
     {
       "key": "AUTH_URL",
-      "value": "http://inbox.microstacks.local"
+      "value": "https://inbox.microstacks.local"
     },
     {
       "key": "NEXT_PUBLIC_BASE_URL",
-      "value": "http://inbox.microstacks.local"
+      "value": "https://inbox.microstacks.local"
     },
     {
       "key": "GOOGLE_CLIENT_ID",
@@ -123,6 +123,22 @@
     {
       "key": "INBOX_WORKOS_CLIENT_ID",
       "value": "client_01MAKDXZQ4YDAZP41R4PP9CPD7"
+    },
+    {
+      "key": "INBOX_ROUTER_AUTH",
+      "value": "1"
+    },
+    {
+      "key": "INBOX_ROUTER_GOOGLE",
+      "value": "1"
+    },
+    {
+      "key": "INBOX_GMAIL_TOKEN_URL",
+      "value": "http://127.0.0.1:18190/google/token"
+    },
+    {
+      "key": "INBOX_SHARED_STACKHUB",
+      "value": "1"
     }
   ],
   "endpoints": [
@@ -135,7 +151,7 @@
   "volumes": [
     {
       "type": "volume",
-      "source": "inbox-zero-oauth",
+      "source": "inbox-shared-auth-preview-inbox-zero-oauth",
       "target": "/run/inbox-zero"
     }
   ],
