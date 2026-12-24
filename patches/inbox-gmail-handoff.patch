@@ -139,6 +139,77 @@ index b6f04b5..7c952fd 100644
    );
  
    return response;
+diff --git a/apps/web/app/api/google/linking/callback/route.test.ts b/apps/web/app/api/google/linking/callback/route.test.ts
+index c3ca3ac..80b9e67 100644
+--- a/apps/web/app/api/google/linking/callback/route.test.ts
++++ b/apps/web/app/api/google/linking/callback/route.test.ts
+@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
+ import { beforeEach, describe, expect, it, vi } from "vitest";
+ import { clearAccountDisconnectedErrorIfResolved } from "@/utils/error-messages";
+ import prisma from "@/utils/__mocks__/prisma";
++import { mergeAccount } from "@/utils/user/merge-account";
+ 
+ const {
+   mockValidateOAuthCallback,
+@@ -251,6 +252,27 @@ describe("google linking callback route", () => {
+     expect(mockClearOAuthCode).toHaveBeenCalledWith("valid-auth-code");
+   });
+ 
++  it.each([true, false])("Pipes preserves a different Inbox profile (has mailbox: %s)", async (hasMailbox) => {
++    vi.stubEnv("INBOX_WORKOS_PIPES_ORIGIN", "https://stackhub.example.com");
++    try {
++      prisma.account.findUnique.mockResolvedValue({
++        id: "other-google-account",
++        userId: "other-user",
++        user: { name: "Other User" },
++        emailAccount: hasMailbox ? { id: "other-mailbox" } : null,
++      } as Awaited<ReturnType<typeof prisma.account.findUnique>>);
++
++      const response = await GET(createRequest("http://localhost:3000/api/google/linking/callback?code=valid-auth-code&state=valid-state"));
++      expect(response.headers.get("location")).toContain("error=account_already_exists");
++      expect(mockHandleAccountLinking).not.toHaveBeenCalled();
++      expect(mergeAccount).not.toHaveBeenCalled();
++      expect(prisma.account.update).not.toHaveBeenCalled();
++      expect(prisma.user.delete).not.toHaveBeenCalled();
++    } finally {
++      vi.unstubAllEnvs();
++    }
++  });
++
+   it("keeps the create path outside Google OAuth emulation", async () => {
+     mockIsGoogleOauthEmulationEnabled.mockReturnValue(false);
+     mockHandleAccountLinking.mockResolvedValue({
+diff --git a/apps/web/app/api/google/linking/callback/route.ts b/apps/web/app/api/google/linking/callback/route.ts
+index 1c27dee..abea21b 100644
+--- a/apps/web/app/api/google/linking/callback/route.ts
++++ b/apps/web/app/api/google/linking/callback/route.ts
+@@ -37,7 +37,7 @@ import {
+   desktopGoogleLinkVerifier,
+   isDesktopGoogleOauth,
+ } from "@/utils/gmail/desktop-oauth";
+-import { brokerOrigin } from "@/utils/gmail/broker-oauth";
++import { brokerOrigin, usesWorkosGmailPipes } from "@/utils/gmail/broker-oauth";
+ 
+ export const GET = withError("google/linking/callback", async (request) => {
+   const actorUserId = (await auth(request.headers))?.user.id ?? null;
+@@ -167,6 +167,17 @@ export const GET = withError("google/linking/callback", async (request) => {
+       });
+     }
+ 
++    if (usesWorkosGmailPipes() && existingAccount && existingAccount.userId !== targetUserId) {
++      logger.warn("Gmail mailbox is owned by another Inbox profile", {
++        targetUserId,
++        existingUserId: existingAccount.userId,
++      });
++      return createAccountLinkingRedirect({
++        query: { error: "account_already_exists" },
++        stateCookieName: GOOGLE_LINKING_STATE_COOKIE_NAME,
++      });
++    }
++
+     const linkingResult = await handleAccountLinking({
+       existingAccountId: existingAccount?.id || null,
+       hasEmailAccount: !!existingAccount?.emailAccount,
 diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
 index 6c63c52..fc30c4b 100644
 --- a/apps/web/utils/gmail/broker-oauth.ts
