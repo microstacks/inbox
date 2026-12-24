@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from prepare_desktop import broker_manifest, configured_manifest, downloaded_client_id
+from prepare_desktop import broker_manifest, configured_manifest, downloaded_client_id, write_router_google
 from prepare_desktop import main as prepare_desktop
 
 
@@ -30,10 +30,51 @@ def env(block):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_google_router_does_not_provision_a_private_mount(self):
+        root = load(".block")
+        address = "https://inbox.microstacks.local"
+        manifest = broker_manifest(
+            root, root["image"]["name"], "https://stackhub.test", address,
+            "https://test.authkit.app", "client_inbox", pipes=True, router_google=True,
+        )
+        self.assertEqual(env(manifest)["INBOX_ROUTER_GOOGLE"], "1")
+        self.assertEqual(env(manifest)["INBOX_ROUTER_AUTH"], "1")
+        self.assertNotIn("INBOX_GMAIL_TOKEN_URL", env(manifest))
+        self.assertNotIn("INBOX_GMAIL_TOKEN_PROXY", env(manifest))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            write_router_google(path, address)
+            gateway = json.loads((path / ".stack").read_text())
+            self.assertEqual(list(path.iterdir()), [path / ".stack"])
+        self.assertEqual(gateway["endpoints"], [{"port": 443, "protocol": "tcp"}])
+        self.assertIn("path /login /logout", gateway["args"][1])
+        self.assertIn("'    path /google'", gateway["args"][1])
+        self.assertEqual(env(gateway)["INBOX_GATEWAY_LOCAL_GOOGLE_ENTRY"], "true")
+        self.assertNotIn("/Google", gateway["args"][1])
+        self.assertNotIn("path /microsoft", gateway["args"][1])
+        self.assertNotIn("/google/token", gateway["args"][1])
+
+    def test_tokens_can_use_the_existing_loopback_mount(self):
+        root = load(".block")
+        args = (root, root["image"]["name"], "https://stackhub.test",
+                "http://inbox.microstacks.local", "https://test.authkit.app", "client_inbox")
+        url = "http://127.0.0.1/google/token"
+        manifest = broker_manifest(*args, pipes=True, gmail_token_url=url)
+        self.assertEqual(env(manifest)["INBOX_GMAIL_TOKEN_URL"], url)
+        self.assertEqual(env(manifest)["INBOX_WORKOS_PIPES_ORIGIN"], "https://stackhub.test")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_router_google(output, "http://inbox.microstacks.local", mounted_google=True)
+            self.assertEqual(env(json.loads((output / ".stack").read_text()))["INBOX_GATEWAY_LOCAL_GOOGLE_ENTRY"], "false")
+        for invalid in ("http://inbox.microstacks.local/google/token", "http://localhost/google"):
+            with self.assertRaises(ValueError):
+                broker_manifest(*args, pipes=True, gmail_token_url=invalid)
+
     def test_block_paths_and_private_ports(self):
         gateway = load(".stack")
-        self.assertEqual(gateway["endpoints"], [{"port": 80, "protocol": "tcp"}])
         root = load(".block")
+        port = 443 if env(root).get("INBOX_SHARED_STACKHUB") == "1" else 80
+        self.assertEqual(gateway["endpoints"], [{"port": port, "protocol": "tcp"}])
         identity = f'/{root["image"]["name"]}'.encode()
         self.assertEqual(root["hash"], hashlib.md5(identity).hexdigest())
         for manifest in ROOT.rglob(".block"):
@@ -148,11 +189,54 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
         self.assertRegex(settings["INBOX_WORKOS_PIPES_ORIGIN"], r"^https://[^/]+$")
         self.assertNotIn("INBOX_GOOGLE_BROKER_URL", settings)
-        self.assertEqual(settings["AUTH_URL"], "http://inbox.microstacks.local")
+        scheme = "https" if settings.get("INBOX_SHARED_STACKHUB") == "1" else "http"
+        self.assertEqual(settings["AUTH_URL"], f"{scheme}://inbox.microstacks.local")
         self.assertEqual(settings["AUTH_URL"], settings["NEXT_PUBLIC_BASE_URL"])
         self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", settings)
         self.assertNotIn("INBOX_GOOGLE_DESKTOP_CLIENT_ID", settings)
         self.assertEqual(settings["GOOGLE_CLIENT_SECRET"], "unconfigured")
+
+    def test_shared_publish_pins_three_images_and_isolates_preview_volumes(self):
+        inbox = f"microstacks/inbox-zero@sha256:{'a' * 64}"
+        auth = f"microstacks/stackhub-auth@sha256:{'b' * 64}"
+        google = f"microstacks/google-authorization@sha256:{'c' * 64}"
+        prefix = "inbox-shared-auth-preview"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            for repo, key in (("auth", "STACK_AUTH_BUNDLE"), ("google", "GOOGLE_AUTHORIZATION_CADDYFILE")):
+                spec = {"endpoints": [{"port": 8787, "virtual": 80, "protocol": "tcp"}],
+                        "env": [{"key": key, "value": "inline"}]}
+                (path / repo).mkdir()
+                (path / repo / ".block").write_text(json.dumps(spec))
+            out = path / "inbox"
+            subprocess.run([
+                sys.executable, str(ROOT / "prepare_shared_preview.py"), "--image", inbox,
+                "--auth-image", auth, "--auth-repo", str(path / "auth"),
+                "--google-image", google, "--google-repo", str(path / "google"),
+                "--output", str(out), "--volume-prefix", prefix,
+            ], check=True)
+            root = json.loads((out / ".block").read_text())
+            self.assertEqual(root["image"]["name"], inbox)
+            self.assertEqual(env(root)["INBOX_GMAIL_TOKEN_URL"], "http://127.0.0.1:18190/google/token")
+            required = env(root)["com.microstacks.require.endpoint"].split(",")
+            for component, image, port, command, key in (
+                ("stack-auth", auth, 18191, "node", "STACK_AUTH_BUNDLE"),
+                ("google-auth", google, 18190, "/usr/local/bin/google-authorization",
+                 "GOOGLE_AUTHORIZATION_CADDYFILE"),
+            ):
+                block = json.loads((out / component / ".block").read_text())
+                self.assertEqual(block["type"], "service")
+                self.assertEqual(block["image"]["name"], image)
+                self.assertEqual(block["endpoints"][0]["virtual"], port)
+                self.assertEqual(block["command"], [command])
+                self.assertNotIn(key, env(block))
+                self.assertEqual(required.count(f"127.0.0.1:{port}"), 1)
+            gateway = json.loads((out / ".stack").read_text())
+            self.assertEqual(gateway["volumes"][0]["source"], f"{prefix}-tls")
+            for manifest in out.rglob(".block"):
+                block = json.loads(manifest.read_text())
+                for volume in block.get("volumes", []):
+                    self.assertFalse(volume.get("source", "").startswith("inbox-zero-"))
 
     def test_local_https_router_and_pipes_origin_match(self):
         router = load("startup/local-https.stack")

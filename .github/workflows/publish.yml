@@ -2,8 +2,8 @@ name: Publish Inbox image
 
 on:
   push:
-    branches: [workos-device]
-    paths: [.github/workflows/publish.yml, prepare_desktop.py, 'patches/**', 'startup/**']
+    branches: [workos-device, shared-auth]
+    paths: [.github/workflows/publish.yml, prepare_desktop.py, prepare_shared_preview.py, 'patches/**', 'startup/**']
   workflow_dispatch:
     inputs:
       pin_stack:
@@ -24,6 +24,8 @@ concurrency:
 
 env:
   IMAGE: microstacks/inbox-zero
+  AUTH_REVISION: 42e18f8656cd42e81b4b4201569b5141be4f69ba
+  GOOGLE_REVISION: d95903f403fb92ef663e01994ada2c80da2f1473
 
 jobs:
   build:
@@ -90,7 +92,7 @@ jobs:
           printf 'Published `%s` for AMD64 and ARM64.\n' "$pinned" >> "$GITHUB_STEP_SUMMARY"
 
   pin:
-    if: github.event_name == 'push' || inputs.pin_stack
+    if: github.ref_name != 'shared-auth' && (github.event_name == 'push' || inputs.pin_stack)
     needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -106,6 +108,7 @@ jobs:
           [[ "$PINNED_IMAGE" =~ ^microstacks/inbox-zero@sha256:[0-9a-f]{64}$ ]]
           python3 prepare_desktop.py configure --image "$PINNED_IMAGE" \
             --workos-pipes "$PIPES_ORIGIN" --public-url http://inbox.microstacks.local \
+            --router-google "$RUNNER_TEMP/router-google" \
             --workos-issuer https://panoramic-conch-67-staging.authkit.app \
             --workos-client-id client_01MAKDXZQ4YDAZP41R4PP9CPD7 > "$RUNNER_TEMP/block.json"
           pipes_origin=$(jq -er '.env[] | select(.key == "INBOX_WORKOS_PIPES_ORIGIN") | .value' "$RUNNER_TEMP/block.json")
@@ -114,11 +117,125 @@ jobs:
           callback=$(curl -fsS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$pipes_origin/api/gmail/callback")
           [[ "$callback" == "303 $pipes_origin/api/gmail/complete" ]]
           mv "$RUNNER_TEMP/block.json" .block
-          if ! git diff --quiet -- .block; then
+          mv "$RUNNER_TEMP/router-google/.stack" .stack
+          if ! git diff --quiet -- .block .stack; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -- .block
+            git add -- .block .stack
             git commit -m 'Pin the published Inbox WorkOS image'
+            git push origin "HEAD:$GITHUB_REF"
+          fi
+          printf '\nMac test: `stack deploy "github.com/microstacks/inbox?ref=%s" inbox.microstacks.local`\n' \
+            "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+  shared-components:
+    if: github.repository == 'microstacks/inbox' && github.ref_name == 'shared-auth'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      auth: ${{ steps.images.outputs.auth }}
+      google: ${{ steps.images.outputs.google }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - name: Test the Inbox manifests
+        run: python3 -m unittest discover -s tests
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: Stackhub-cloud/stackhub-auth
+          ref: ${{ env.AUTH_REVISION }}
+          path: _components/auth
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: Stackhub-cloud/google-authorization
+          ref: ${{ env.GOOGLE_REVISION }}
+          path: _components/google
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test and bundle StackHub Auth
+        working-directory: _components/auth
+        run: |
+          npm ci --ignore-scripts
+          npm test
+          npm run check:block
+          node prepare.mjs --bundle
+      - name: Test Gmail authorization and public routing
+        run: |
+          sh _components/google/tests/smoke.sh
+          sh tests/shared-gateway-smoke.sh
+      - name: Sign in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN Actions secret}" |
+            docker login --username "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME Actions variable}" --password-stdin
+      - name: Publish and verify both component images
+        id: images
+        run: |
+          docker buildx create --driver docker-container --use
+          publish() {
+            key=$1 repository=$2 revision=$3
+            tag="$repository:preview-$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            docker buildx build --platform linux/amd64,linux/arm64 --push --tag "$tag" \
+              --label "org.opencontainers.image.revision=$revision" "_components/$key"
+            docker buildx imagetools inspect --raw "$tag" > "$RUNNER_TEMP/$key.json"
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]' \
+              "$RUNNER_TEMP/$key.json"
+            digest=$(sha256sum "$RUNNER_TEMP/$key.json" | cut -d ' ' -f 1)
+            pinned="$repository@sha256:$digest"
+            docker buildx imagetools inspect --raw "$pinned" >/dev/null
+            printf '%s=%s\n' "$key" "$pinned" >> "$GITHUB_OUTPUT"
+            printf 'Published `%s` for AMD64 and ARM64.\n\n' "$pinned" >> "$GITHUB_STEP_SUMMARY"
+          }
+          publish auth microstacks/stackhub-auth "$AUTH_REVISION"
+          publish google microstacks/google-authorization "$GOOGLE_REVISION"
+
+  pin-shared:
+    if: github.ref_name == 'shared-auth' && (github.event_name == 'push' || inputs.pin_stack)
+    needs: [publish, shared-components]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: Stackhub-cloud/stackhub-auth
+          ref: ${{ env.AUTH_REVISION }}
+          path: _components/auth
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: Stackhub-cloud/google-authorization
+          ref: ${{ env.GOOGLE_REVISION }}
+          path: _components/google
+          persist-credentials: false
+      - name: Pin the three verified images in the preview stack
+        env:
+          INBOX_IMAGE: ${{ needs.publish.outputs.image }}
+          AUTH_IMAGE: ${{ needs.shared-components.outputs.auth }}
+          GOOGLE_IMAGE: ${{ needs.shared-components.outputs.google }}
+          PIPES_ORIGIN: ${{ vars.INBOX_WORKOS_PIPES_ORIGIN || 'https://stackhub-oauth.onrender.com' }}
+        run: |
+          [[ "$AUTH_IMAGE" =~ ^microstacks/stackhub-auth@sha256:[0-9a-f]{64}$ ]]
+          [[ "$GOOGLE_IMAGE" =~ ^microstacks/google-authorization@sha256:[0-9a-f]{64}$ ]]
+          python3 prepare_shared_preview.py \
+            --image "$INBOX_IMAGE" --auth-image "$AUTH_IMAGE" --google-image "$GOOGLE_IMAGE" \
+            --auth-repo _components/auth --google-repo _components/google \
+            --pipes-origin "$PIPES_ORIGIN" --volume-prefix inbox-shared-auth-preview \
+            --output "$RUNNER_TEMP/preview/inbox"
+          cp -R "$RUNNER_TEMP/preview/inbox/." .
+          git add -- .block .stack google-auth ollama postgres redis-http secrets stack-auth
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Pin the Inbox shared-auth preview images'
             git push origin "HEAD:$GITHUB_REF"
           fi
           printf '\nMac test: `stack deploy "github.com/microstacks/inbox?ref=%s" inbox.microstacks.local`\n' \

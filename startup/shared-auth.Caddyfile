@@ -1,0 +1,48 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://inbox.microstacks.local {
+	tls internal
+	@sign_in path /login
+	@sign_out path /logout
+	@gmail path /google
+	@logout_cleanup path /stackhub/logout /api/auth/sign-out
+	@assets path /_next/static/* /favicon.ico
+	@app_home path /
+
+	route {
+		handle @sign_in {
+			rewrite * /api/stack/shared/login
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @sign_out {
+			rewrite * /api/stack/shared/logout
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @logout_cleanup {
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @assets {
+			reverse_proxy 127.0.0.1:80
+		}
+		handle /api/auth/workos/gateway {
+			reverse_proxy 127.0.0.1:80
+		}
+		forward_auth 127.0.0.1:80 {
+			uri /api/stack/shared/check
+		}
+		handle @gmail {
+			rewrite * /api/stack/shared/google
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @app_home {
+			rewrite * /connect-mailbox
+			reverse_proxy 127.0.0.1:80
+		}
+		handle {
+			reverse_proxy 127.0.0.1:80
+		}
+	}
+}

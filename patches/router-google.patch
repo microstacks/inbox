@@ -1,0 +1,508 @@
+diff --git a/apps/web/app/(landing)/login/StackHubSignIn.tsx b/apps/web/app/(landing)/login/StackHubSignIn.tsx
+index 058332b..fab4526 100644
+--- a/apps/web/app/(landing)/login/StackHubSignIn.tsx
++++ b/apps/web/app/(landing)/login/StackHubSignIn.tsx
+@@ -20,7 +20,10 @@ type SignInState =
+ 
+ const endpoint = "/api/auth/workos/device";
+ 
+-export function StackHubSignIn({ next }: { next?: string | null }) {
++export function StackHubSignIn({ next, routerLanding }: {
++  next?: string | null;
++  routerLanding?: boolean;
++}) {
+   const [state, setState] = useState<SignInState>({ status: "idle" });
+ 
+   useEffect(() => {
+@@ -59,7 +62,7 @@ export function StackHubSignIn({ next }: { next?: string | null }) {
+             break;
+           case "signed-in":
+             window.location.assign(
+-              next ? `/connect-mailbox?${new URLSearchParams({ next })}` : "/connect-mailbox",
++              routerLanding ? "/" : next ? `/connect-mailbox?${new URLSearchParams({ next })}` : "/connect-mailbox",
+             );
+             break;
+           case "expired":
+@@ -84,7 +87,7 @@ export function StackHubSignIn({ next }: { next?: string | null }) {
+       controller.abort();
+       clearTimeout(timer);
+     };
+-  }, [next, state]);
++  }, [next, routerLanding, state]);
+ 
+   async function start() {
+     setState({ status: "starting" });
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index 9e210c1..bfa54e9 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -11,6 +11,7 @@ import {
+ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
+ import { getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
++import { routerAuthEnabled } from "@/utils/auth/router";
+ import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+@@ -70,7 +71,7 @@ export default async function AuthenticationPage(props: {
+         <div className="mt-4">
+           {stackHubSignIn ? (
+             <div className="space-y-4 px-4">
+-              <StackHubSignIn next={nextPath} />
++              <StackHubSignIn next={nextPath} routerLanding={routerAuthEnabled() && (!nextPath || nextPath === "/")} />
+               <details>
+                 <summary className="cursor-pointer text-center text-sm text-muted-foreground">
+                   Other sign-in options
+diff --git a/apps/web/app/(landing)/stackhub/logout/page.tsx b/apps/web/app/(landing)/stackhub/logout/page.tsx
+new file mode 100644
+index 0000000..1b4b8c9
+--- /dev/null
++++ b/apps/web/app/(landing)/stackhub/logout/page.tsx
+@@ -0,0 +1 @@
++export { default } from "@/app/(landing)/logout/page";
+diff --git a/apps/web/app/api/google/linking/auth-url/route.ts b/apps/web/app/api/google/linking/auth-url/route.ts
+index e6a153d..e30c2c0 100644
+--- a/apps/web/app/api/google/linking/auth-url/route.ts
++++ b/apps/web/app/api/google/linking/auth-url/route.ts
+@@ -4,6 +4,7 @@ import { withAuth } from "@/utils/middleware";
+ import { GOOGLE_LINKING_STATE_COOKIE_NAME } from "@/utils/gmail/constants";
+ import { env } from "@/env";
+ import { usesInboxGmailHandoff } from "@/utils/gmail/broker-oauth";
++import { googleLinkDestination, routerGoogleEnabled } from "@/utils/gmail/router-google";
+ import { getAccountLinkingAuthorizationUrl } from "@/utils/oauth/linking-auth-url";
+ import { hasActiveAccountLinkingUser } from "@/utils/oauth/account-linking";
+ import { findReconnectTarget } from "@/utils/oauth/reconnect-target";
+@@ -18,9 +19,11 @@ export type GetAuthLinkUrlResponse = { url: string };
+ const getAuthUrl = ({
+   userId,
+   reconnectTarget,
++  router = false,
+ }: {
+   userId: string;
+   reconnectTarget: { id: string; email: string } | null;
++  router?: boolean;
+ }) => {
+   const stateNonce = randomUUID();
+ 
+@@ -29,6 +32,7 @@ const getAuthUrl = ({
+     provider: "google",
+     userId,
+     nonce: stateNonce,
++    ...(router && { router: true }),
+     ...(reconnectTarget && { reconnectEmailAccountId: reconnectTarget.id }),
+   });
+ 
+@@ -45,6 +49,10 @@ const getAuthUrl = ({
+ 
+ export const GET = withAuth("google/linking/auth-url", async (request) => {
+   const userId = request.auth.userId;
++  const router = routerGoogleEnabled() && request.nextUrl.searchParams.get("via") === "stack";
++  if (router && request.headers.get("sec-fetch-site") === "cross-site") {
++    return NextResponse.redirect(new URL("/", env.NEXT_PUBLIC_BASE_URL), 303);
++  }
+ 
+   const hasActiveUser = await hasActiveAccountLinkingUser({
+     targetUserId: userId,
+@@ -60,6 +68,10 @@ export const GET = withAuth("google/linking/auth-url", async (request) => {
+ 
+   const reconnectEmailAccountId =
+     request.nextUrl.searchParams.get("emailAccountId");
++  const destination = googleLinkDestination(router, reconnectEmailAccountId);
++  if (destination) {
++    return NextResponse.json({ url: destination }, { headers: { "Cache-Control": "no-store" } });
++  }
+   const reconnectTarget = reconnectEmailAccountId
+     ? await findReconnectTarget({
+         emailAccountId: reconnectEmailAccountId,
+@@ -81,7 +93,7 @@ export const GET = withAuth("google/linking/auth-url", async (request) => {
+     url: authUrl,
+     state,
+     stateNonce,
+-  } = getAuthUrl({ userId, reconnectTarget });
++  } = getAuthUrl({ userId, reconnectTarget, router });
+   const logger = createOAuthLinkingAuditLogger({
+     actorUserId: userId,
+     logger: request.logger,
+@@ -92,7 +104,9 @@ export const GET = withAuth("google/linking/auth-url", async (request) => {
+ 
+   logger.info("OAuth linking flow initiated");
+ 
+-  const response = NextResponse.json({ url: authUrl });
++  const response = router
++    ? NextResponse.redirect(authUrl, { status: 303, headers: { "Cache-Control": "no-store" } })
++    : NextResponse.json({ url: authUrl });
+ 
+   response.cookies.set(
+     GOOGLE_LINKING_STATE_COOKIE_NAME,
+diff --git a/apps/web/app/api/google/linking/callback/route.ts b/apps/web/app/api/google/linking/callback/route.ts
+index abea21b..45a9126 100644
+--- a/apps/web/app/api/google/linking/callback/route.ts
++++ b/apps/web/app/api/google/linking/callback/route.ts
+@@ -6,7 +6,9 @@ import { hash } from "@/utils/hash";
+ import prisma from "@/utils/prisma";
+ import { getLinkingOAuth2Client } from "@/utils/gmail/client";
+ import { GOOGLE_LINKING_STATE_COOKIE_NAME } from "@/utils/gmail/constants";
+-import { withError } from "@/utils/middleware";
++import { withError, type NextHandler } from "@/utils/middleware";
++import { routerGoogleEnabled, routerGoogleReturn } from "@/utils/gmail/router-google";
++import { validateSignedOAuthState } from "@/utils/oauth/state";
+ import { validateOAuthCallback } from "@/utils/oauth/callback-validation";
+ import {
+   createAccountLinkingRedirect,
+@@ -39,7 +41,7 @@ import {
+ } from "@/utils/gmail/desktop-oauth";
+ import { brokerOrigin, usesWorkosGmailPipes } from "@/utils/gmail/broker-oauth";
+ 
+-export const GET = withError("google/linking/callback", async (request) => {
++const linkMailbox = withError("google/linking/callback", async (request) => {
+   const actorUserId = (await auth(request.headers))?.user.id ?? null;
+   let logger = request.logger.with({
+     actorUserId,
+@@ -450,6 +452,23 @@ export const GET = withError("google/linking/callback", async (request) => {
+   }
+ });
+ 
++export const GET: NextHandler = async (request, context) => {
++  const result = await linkMailbox(request, context);
++  if (!routerGoogleEnabled() || !result.headers.has("location")) return result;
++  const outcome = validateSignedOAuthState<{ router?: boolean }>({
++    receivedState: request.nextUrl.searchParams.get("state"),
++    storedState: request.cookies.get(GOOGLE_LINKING_STATE_COOKIE_NAME)?.value,
++  });
++  if (outcome.success && outcome.state.router) {
++    const location = routerGoogleReturn(
++      result.headers.get("location"),
++      new URL(env.NEXT_PUBLIC_BASE_URL).origin,
++    );
++    if (location) result.headers.set("Location", location);
++  }
++  return result;
++};
++
+ interface GoogleTokens {
+   access_token?: string | null;
+   expiry_date?: number | null;
+diff --git a/apps/web/app/api/stack/landing/route.ts b/apps/web/app/api/stack/landing/route.ts
+new file mode 100644
+index 0000000..0b7e659
+--- /dev/null
++++ b/apps/web/app/api/stack/landing/route.ts
+@@ -0,0 +1,24 @@
++import { NextRequest, NextResponse } from "next/server";
++import { env } from "@/env";
++import { auth } from "@/utils/auth";
++import { routerAuthEnabled, routerLoginRedirect } from "@/utils/auth/router";
++import { routerGoogleEnabled } from "@/utils/gmail/router-google";
++
++export async function GET(req: NextRequest) {
++  const headers = { "Cache-Control": "no-store" };
++  const allowed = () => new NextResponse(null, { status: 204, headers });
++  const redirect = (path: string) =>
++    NextResponse.redirect(new URL(path, env.NEXT_PUBLIC_BASE_URL), { status: 303, headers });
++  if (!routerAuthEnabled()) return allowed();
++  const session = await auth(req.headers, { writeCookies: false });
++  const entry = req.nextUrl.searchParams.get("entry");
++  if (entry === "login") {
++    const next = routerLoginRedirect(!!session, req.headers.get("x-forwarded-uri"));
++    return next ? redirect(next) : allowed();
++  }
++  if (!session) return redirect("/login");
++  if (entry === "google" && !routerGoogleEnabled()) {
++    return new NextResponse(null, { status: 404, headers });
++  }
++  return allowed();
++}
+diff --git a/apps/web/app/api/stack/shared/[entry]/route.ts b/apps/web/app/api/stack/shared/[entry]/route.ts
+new file mode 100644
+index 0000000..b30d073
+--- /dev/null
++++ b/apps/web/app/api/stack/shared/[entry]/route.ts
+@@ -0,0 +1,39 @@
++import { NextRequest, NextResponse } from "next/server";
++import { auth } from "@/utils/auth";
++import prisma from "@/utils/prisma";
++import {
++  proxyStackhubBrowser, readStackhubIdentity, sharedStackhubEnabled, stackhubProvider,
++} from "@/utils/auth/shared-stackhub";
++
++async function check(req: NextRequest) {
++  const verified = await readStackhubIdentity(req.headers);
++  const headers = { "Cache-Control": "no-store" };
++  const origin = process.env.NEXT_PUBLIC_BASE_URL || req.nextUrl.origin;
++  if (!verified) return NextResponse.redirect(new URL("/login", origin), { status: 303, headers });
++  const inbox = await auth(req.headers, { writeCookies: false });
++  const linked = inbox && await prisma.account.findFirst({
++    where: { provider: stackhubProvider, providerAccountId: verified.accountId, userId: inbox.user.id },
++    select: { id: true },
++  });
++  if (!linked) return NextResponse.redirect(new URL("/api/auth/workos/gateway", origin), { status: 303, headers });
++  return new NextResponse(null, { status: 204, headers });
++}
++
++type Context = { params: Promise<{ entry: string }> };
++
++export async function GET(req: NextRequest, context: Context) {
++  if (!sharedStackhubEnabled()) return new NextResponse(null, { status: 404 });
++  const { entry } = await context.params;
++  if (entry === "check") return check(req);
++  if (entry === "login" || entry === "logout" || entry === "google") {
++    return proxyStackhubBrowser(req, `/${entry}`);
++  }
++  return new NextResponse(null, { status: 404 });
++}
++
++export async function POST(req: NextRequest, context: Context) {
++  if (!sharedStackhubEnabled()) return new NextResponse(null, { status: 404 });
++  const { entry } = await context.params;
++  if (entry !== "login" && entry !== "logout") return new NextResponse(null, { status: 404 });
++  return proxyStackhubBrowser(req, `/${entry}`);
++}
+diff --git a/apps/web/components/NavUser.tsx b/apps/web/components/NavUser.tsx
+index c168b16..cfc4d1b 100644
+--- a/apps/web/components/NavUser.tsx
++++ b/apps/web/components/NavUser.tsx
+@@ -26,7 +26,6 @@ import {
+ import { Dialog, DialogContent } from "@/components/ui/dialog";
+ import { useAccount } from "@/providers/EmailAccountProvider";
+ import { prefixPath } from "@/utils/path";
+-import { logOut } from "@/utils/user";
+ import { isGoogleProvider } from "@/utils/email/provider-types";
+ import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
+ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+@@ -210,7 +209,7 @@ export function NavUser() {
+           <DropdownMenuItem
+             onSelect={() => {
+               closeMobileSidebar("left-sidebar");
+-              logOut(window.location.origin);
++              window.location.assign("/logout");
+             }}
+           >
+             <LogOutIcon className="mr-2 size-4" />
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 6d18e14..6f55ffa 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -64,6 +64,8 @@ import { reconcileMicrosoftAccountSubject } from "@/utils/auth/microsoft-account
+ import { getScimOptions, assertScimUserActive } from "@/utils/auth/scim";
+ import { createWorkosDeviceClient, getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
+ import { workosDevicePlugin } from "@/utils/auth/workos-device-plugin";
++import { sharedStackhubEnabled } from "@/utils/auth/shared-stackhub";
++import { sharedStackhubPlugin } from "@/utils/auth/shared-stackhub-plugin";
+ import { savePipesProof } from "@/utils/gmail/pipes-proof";
+ import prisma from "@/utils/prisma";
+ import {
+@@ -305,7 +307,7 @@ export const betterAuthConfig = betterAuth({
+   }),
+   plugins: [
+     emailOtpPlugin,
+-    ...(workosDeviceConfig ? [workosDevicePlugin(
++    ...(sharedStackhubEnabled() ? [sharedStackhubPlugin(savePipesProof)] : workosDeviceConfig ? [workosDevicePlugin(
+       createWorkosDeviceClient(workosDeviceConfig),
+       env.INBOX_WORKOS_PIPES_ORIGIN ? savePipesProof : undefined,
+     )] : []),
+diff --git a/apps/web/utils/auth/router.ts b/apps/web/utils/auth/router.ts
+new file mode 100644
+index 0000000..06e3f39
+--- /dev/null
++++ b/apps/web/utils/auth/router.ts
+@@ -0,0 +1,8 @@
++export function routerAuthEnabled() {
++  return process.env.INBOX_ROUTER_AUTH === "1";
++}
++
++export function routerLoginRedirect(signedIn: boolean, originalUri: string | null) {
++  // The normal login page handles explicit return paths and provider errors.
++  return signedIn && originalUri === "/login" ? "/" : null;
++}
+diff --git a/apps/web/utils/auth/shared-stackhub-plugin.ts b/apps/web/utils/auth/shared-stackhub-plugin.ts
+new file mode 100644
+index 0000000..017263e
+--- /dev/null
++++ b/apps/web/utils/auth/shared-stackhub-plugin.ts
+@@ -0,0 +1,41 @@
++import { HIDE_METADATA, type BetterAuthPlugin } from "better-auth";
++import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
++import { setSessionCookie } from "better-auth/cookies";
++import { readStackhubIdentity, stackhubProvider } from "@/utils/auth/shared-stackhub";
++
++export function sharedStackhubPlugin(
++  saveProof: (token: string, proof: string) => Promise<void>,
++  lookup = readStackhubIdentity,
++) {
++  return {
++    id: "stackhub-shared-session",
++    endpoints: {
++      stackhubSharedSession: createAuthEndpoint(
++        "/workos/gateway",
++        { method: "GET", metadata: HIDE_METADATA },
++        async (ctx) => {
++          const verified = await lookup(ctx.headers ?? new Headers(), true);
++          if (!verified) throw ctx.redirect("/login");
++          const adapter = ctx.context.internalAdapter;
++          const owner = await adapter.findAccountOwnerByKey({
++            providerId: stackhubProvider, accountId: verified.accountId,
++          });
++          if (owner?.kind === "orphaned" || (!owner && await adapter.findUserByEmail(verified.email.toLowerCase()))) {
++            throw new APIError("CONFLICT", { message: "This email belongs to another Inbox profile. No accounts were merged." });
++          }
++          const { user } = owner ?? await adapter.createOAuthUser(
++            { email: verified.email.toLowerCase(), name: verified.name, emailVerified: true },
++            { providerId: stackhubProvider, accountId: verified.accountId },
++          );
++          const current = await getSessionFromCtx(ctx);
++          if (current && current.user.id !== user.id) await adapter.deleteSession(current.session.token);
++          const session = current?.user.id === user.id ? current.session : await adapter.createSession(user.id);
++          if (verified.proof) await saveProof(session.token, verified.proof).catch(() => undefined);
++          await setSessionCookie(ctx, { session, user });
++          ctx.setHeader("Cache-Control", "no-store");
++          throw ctx.redirect("/");
++        },
++      ),
++    },
++  } satisfies BetterAuthPlugin;
++}
+diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
+new file mode 100644
+index 0000000..367c2af
+--- /dev/null
++++ b/apps/web/utils/auth/shared-stackhub.ts
+@@ -0,0 +1,87 @@
++import { z } from "zod";
++
++const authOrigin = "http://127.0.0.1:18191";
++const gmailOrigin = "http://127.0.0.1:18190";
++export const stackhubProvider = "workos-connect";
++const identity = z.object({
++  issuer: z.url(),
++  subject: z.string().regex(/^user_[A-Za-z0-9]{1,128}$/),
++  email: z.email().max(254),
++  name: z.string().max(150),
++  proof: z.string().max(16384).optional(),
++});
++
++export function sharedStackhubEnabled() {
++  return process.env.INBOX_SHARED_STACKHUB === "1";
++}
++
++function authCookies(headers: Headers) {
++  return (headers.get("cookie") || "").split(";").map(value => value.trim())
++    .filter(value => /^(?:__Host-)?stackhub_(?:session|attempt)=[A-Za-z0-9_-]{43}$/.test(value))
++    .join("; ");
++}
++
++export async function readStackhubIdentity(headers: Headers, includeProof = false) {
++  const cookie = authCookies(headers);
++  if (!cookie) return null;
++  const key = process.env.INTERNAL_API_KEY;
++  const issuer = process.env.INBOX_WORKOS_ISSUER;
++  if (!key || !issuer) throw new Error("Shared StackHub authentication is not configured");
++  const url = authOrigin + "/session" + (includeProof ? "?proof=1" : "");
++  const response = await fetch(url, {
++    headers: { Authorization: "Bearer " + key, Cookie: cookie },
++    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
++  });
++  if (response.status === 401) return null;
++  if (!response.ok) throw new Error("StackHub session check failed");
++  const user = identity.parse(await response.json());
++  if (user.issuer !== new URL(issuer).origin) throw new Error("Unexpected StackHub issuer");
++  return { ...user, accountId: `${user.issuer}#${user.subject}` };
++}
++
++export async function proxyStackhubBrowser(request: Request, path: "/login" | "/logout" | "/google") {
++  const origin = path === "/google" ? gmailOrigin : authOrigin;
++  const headers = new Headers({ Cookie: authCookies(request.headers) });
++  const requestOrigin = request.headers.get("origin");
++  const contentType = request.headers.get("content-type");
++  if (requestOrigin) headers.set("Origin", requestOrigin);
++  if (contentType) headers.set("Content-Type", contentType);
++  const method = request.method;
++  if (method !== "GET" && (method !== "POST" || path === "/google")) {
++    return new Response(null, { status: 405 });
++  }
++  let body;
++  if (method === "POST") {
++    if (!request.body) return new Response(null, { status: 400 });
++    const reader = request.body.getReader();
++    const parts: Uint8Array[] = [];
++    let size = 0;
++    for (;;) {
++      const part = await reader.read();
++      if (part.done) break;
++      size += part.value.byteLength;
++      if (size > 1024) {
++        await reader.cancel().catch(() => undefined);
++        return new Response(null, { status: 413 });
++      }
++      parts.push(part.value);
++    }
++    body = Buffer.concat(parts);
++  }
++  const upstream = await fetch(origin + path, {
++    method, headers, body, redirect: "manual", cache: "no-store",
++    signal: AbortSignal.timeout(12000),
++  });
++  const response = new Headers({ "Cache-Control": "no-store" });
++  for (const name of ["content-type", "content-security-policy", "referrer-policy", "x-content-type-options"]) {
++    const value = upstream.headers.get(name);
++    if (value) response.set(name, value);
++  }
++  const location = upstream.headers.get("location");
++  if (location) {
++    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) return new Response(null, { status: 502 });
++    response.set("Location", location);
++  }
++  if (path !== "/google") for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);
++  return new Response(upstream.body, { status: upstream.status, headers: response });
++}
+diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
+index 03657a6..2daf626 100644
+--- a/apps/web/utils/gmail/broker-oauth.ts
++++ b/apps/web/utils/gmail/broker-oauth.ts
+@@ -58,6 +58,13 @@ export function brokerApiBase() {
+ 
+ export function brokerTokenUrl() {
+   const base = brokerApiBase();
++  const mounted = process.env.INBOX_GMAIL_TOKEN_URL;
++  if (base && mounted && usesWorkosGmailPipes()) {
++    if (!/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?\/google\/token$/.test(mounted)) {
++      throw new Error("INBOX_GMAIL_TOKEN_URL must point to /google/token on HTTP loopback");
++    }
++    return new URL(mounted).href;
++  }
+   return base && base + "/token";
+ }
+ 
+@@ -115,6 +122,9 @@ export function brokerGoogleClient(base: string, redirectUri?: string) {
+     clientId: BROKER_CLIENT_ID,
+     clientSecret: installationSecret(),
+     redirectUri,
++    ...(usesWorkosGmailPipes() && process.env.INBOX_GMAIL_TOKEN_URL && {
++      transporterOptions: { redirect: "error" as const },
++    }),
+     endpoints: {
+       oauth2AuthBaseUrl: brokerAuthorizeUrl(base),
+       oauth2TokenUrl: tokenUrl,
+diff --git a/apps/web/utils/gmail/router-google.ts b/apps/web/utils/gmail/router-google.ts
+new file mode 100644
+index 0000000..88aa1ec
+--- /dev/null
++++ b/apps/web/utils/gmail/router-google.ts
+@@ -0,0 +1,18 @@
++export const googleRoute = "/google";
++
++export function routerGoogleEnabled() {
++  return process.env.INBOX_ROUTER_GOOGLE === "1" &&
++    Boolean(process.env.INBOX_WORKOS_PIPES_ORIGIN);
++}
++
++export function googleLinkDestination(viaRouter: boolean, reconnectId: string | null) {
++  return routerGoogleEnabled() && !viaRouter && !reconnectId ? googleRoute : null;
++}
++
++export function routerGoogleReturn(location: string | null, origin: string) {
++  if (!location) return null;
++  const url = new URL(location, origin);
++  if (url.origin !== origin || url.pathname !== "/accounts") return null;
++  const error = url.searchParams.get("error");
++  return new URL(error ? "/?google=not-connected" : "/", origin).href;
++}

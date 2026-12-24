@@ -23,6 +23,7 @@ BROKER_PATCH = ROOT / "patches" / "google-broker.patch"
 WORKOS_PATCH = ROOT / "patches" / "workos-device.patch"
 PIPES_PATCH = ROOT / "patches" / "workos-pipes.patch"
 GMAIL_HANDOFF_PATCH = ROOT / "patches" / "inbox-gmail-handoff.patch"
+ROUTER_GOOGLE_PATCH = ROOT / "patches" / "router-google.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
@@ -31,6 +32,10 @@ BROKER_URL = "INBOX_GOOGLE_BROKER_URL"
 PIPES_ORIGIN = "INBOX_WORKOS_PIPES_ORIGIN"
 WORKOS_ISSUER = "INBOX_WORKOS_ISSUER"
 WORKOS_CLIENT_ID = "INBOX_WORKOS_CLIENT_ID"
+ROUTER_AUTH = "INBOX_ROUTER_AUTH"
+ROUTER_GOOGLE = "INBOX_ROUTER_GOOGLE"
+TOKEN_URL = "INBOX_GMAIL_TOKEN_URL"
+LEGACY_TOKEN_PROXY = "INBOX_GMAIL_TOKEN_PROXY"
 
 
 def checkout(directory):
@@ -40,7 +45,7 @@ def checkout(directory):
     git("init", "--quiet")
     git("fetch", "--quiet", "--depth=1", UPSTREAM, REVISION)
     git("checkout", "--quiet", "--detach", REVISION)
-    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH, GMAIL_HANDOFF_PATCH):
+    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH, GMAIL_HANDOFF_PATCH, ROUTER_GOOGLE_PATCH):
         git("apply", "--check", str(patch))
         git("apply", str(patch))
 
@@ -68,7 +73,9 @@ def configured_manifest(manifest, image, client_id=None):
     manifest["hash"] = hashlib.md5(f"/{image}".encode()).hexdigest()
     manifest["env"] = [
         entry for entry in manifest["env"]
-        if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN, WORKOS_ISSUER, WORKOS_CLIENT_ID)
+        if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN,
+                                WORKOS_ISSUER, WORKOS_CLIENT_ID, ROUTER_AUTH, ROUTER_GOOGLE,
+                                TOKEN_URL, LEGACY_TOKEN_PROXY)
     ]
     manifest["env"].extend([
         {"key": DESKTOP_CLIENT_ID, "value": client_id},
@@ -86,7 +93,8 @@ def origin(value, allowed):
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, workos_client_id=None, *, pipes=False):
+def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, workos_client_id=None,
+                    *, pipes=False, router_google=False, gmail_token_url=None):
     broker = origin(broker, ("https",))
     public_url = origin(public_url, ("http", "https"))
     if not IMAGE_DIGEST.fullmatch(image):
@@ -105,14 +113,42 @@ def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, wor
             raise ValueError("Pass the WorkOS AuthKit HTTPS origin and public Connect client ID together")
         settings[WORKOS_ISSUER] = origin(workos_issuer, ("https",))
         settings[WORKOS_CLIENT_ID] = workos_client_id
+    if router_google:
+        if not pipes or public_url not in ("http://inbox.microstacks.local", "https://inbox.microstacks.local"):
+            raise ValueError("Router Google consent requires WorkOS Pipes on inbox.microstacks.local")
+        settings[ROUTER_AUTH] = settings[ROUTER_GOOGLE] = "1"
+    if gmail_token_url is not None:
+        if not pipes or not re.fullmatch(
+            r"http://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?/google/token", gmail_token_url
+        ):
+            raise ValueError("Gmail token URL requires WorkOS Pipes and an HTTP loopback /google/token endpoint")
+        urlsplit(gmail_token_url).port  # Reject ports outside the valid range.
+        settings[TOKEN_URL] = gmail_token_url
     manifest["image"] = {"name": image}
     manifest["hash"] = hashlib.md5(f"/{image}".encode()).hexdigest()
     manifest["env"] = [
         entry for entry in manifest["env"]
         if entry["key"] not in {DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN,
-                                WORKOS_ISSUER, WORKOS_CLIENT_ID, *settings}
+                                WORKOS_ISSUER, WORKOS_CLIENT_ID, ROUTER_AUTH, ROUTER_GOOGLE,
+                                TOKEN_URL, LEGACY_TOKEN_PROXY, *settings}
     ] + [{"key": key, "value": value} for key, value in settings.items()]
     return manifest
+
+
+def write_router_google(directory, public_url, *, mounted_google=False):
+    gateway = json.loads((ROOT / "startup" / "router-google.stack").read_text())
+    if mounted_google:
+        for item in gateway["env"]:
+            if item["key"] == "INBOX_GATEWAY_LOCAL_GOOGLE_ENTRY":
+                item["value"] = "false"
+    if public_url == "https://inbox.microstacks.local":
+        gateway["args"][1] = (gateway["args"][1]
+            .replace("'  admin off' ", "'  admin off' '  auto_https disable_redirects' ")
+            .replace("':80 {'", "'https://inbox.microstacks.local {' '  tls internal'"))
+        gateway["endpoints"][0]["port"] = 443
+        gateway["volumes"] = [{"type": "volume", "source": "inbox-zero-tls", "target": "/data"}]
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / ".stack").write_text(json.dumps(gateway, indent=2) + "\n")
 
 
 def main():
@@ -132,17 +168,28 @@ def main():
     configure.add_argument("--public-url", default="http://127.0.0.1", help="Inbox browser origin in broker mode")
     configure.add_argument("--workos-issuer", help="HTTPS AuthKit origin for StackHub sign-in")
     configure.add_argument("--workos-client-id", help="Public WorkOS Connect client ID")
+    configure.add_argument("--router-google", type=Path, metavar="DIR",
+                           help="Generate the /google gateway manifest in DIR")
+    configure.add_argument("--gmail-token-url", help="Private loopback URL of the mounted /google/token endpoint")
     options = parser.parse_args()
     if options.action == "publish-image" and options.node_heap_mib is not None:
         if options.node_heap_mib <= 0:
             build.error("--node-heap-mib must be positive")
     if options.action == "configure":
         manifest = ROOT / ".block"
+        if options.router_google and not options.workos_pipes:
+            configure.error("--router-google requires --workos-pipes")
+        if options.gmail_token_url is not None and not options.workos_pipes:
+            configure.error("--gmail-token-url requires --workos-pipes")
         if options.broker or options.workos_pipes:
             result = broker_manifest(json.loads(manifest.read_text()), options.image,
                                      options.broker or options.workos_pipes, options.public_url,
                                      options.workos_issuer, options.workos_client_id,
-                                     pipes=bool(options.workos_pipes))
+                                     pipes=bool(options.workos_pipes), router_google=bool(options.router_google),
+                                     gmail_token_url=options.gmail_token_url)
+            if options.router_google:
+                write_router_google(options.router_google, origin(options.public_url, ("http", "https")),
+                                    mounted_google=bool(options.gmail_token_url))
             print(json.dumps(result, indent=2))
             return
         if options.workos_issuer is not None or options.workos_client_id is not None:
@@ -162,10 +209,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="inbox-desktop-") as work:
         checkout(Path(work))
         if options.action == "check":
-            for suite in ("google_desktop.mjs", "google_broker.mjs"):
+            for suite in ("google_desktop.mjs", "google_broker.mjs", "router-google.mjs"):
                 subprocess.run(["node", str(ROOT / "tests" / suite), work], check=True)
             if os.environ.get("WORKOS_TEST_ROOT"):
-                subprocess.run(["node", str(ROOT / "tests" / "workos_device.mjs"), work], check=True)
+                for suite in ("workos_device.mjs", "shared-stackhub.mjs"):
+                    subprocess.run(["node", str(ROOT / "tests" / suite), work], check=True)
         else:
             heap_args = []
             if options.node_heap_mib is not None:

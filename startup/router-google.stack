@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "type": "gateway",
+  "image": {"name": "caddy", "version": "2"},
+  "command": ["/bin/sh"],
+  "args": [
+    "-ec",
+    "printf '%s\\n' '{' '  admin off' '}' ':80 {' '  @landing {' '    method GET' '    path /' '    header Accept *text/html*' '  }' '  @login {' '    method GET' '    path /login' '  }' '  @authentication path /login /logout' '  @gmail {' '    path /google' '    expression {env.INBOX_GATEWAY_LOCAL_GOOGLE_ENTRY} == \"true\"' '  }' '  route {' '    forward_auth @login 127.0.0.1:80 {' '      uri /api/stack/landing?entry=login' '    }' '    handle @authentication {' '      header Cache-Control no-store' '      reverse_proxy 127.0.0.1:80' '    }' '    handle @landing {' '      route {' '        forward_auth 127.0.0.1:80 {' '          uri /api/stack/landing' '        }' '        rewrite * /connect-mailbox' '        reverse_proxy 127.0.0.1:80' '      }' '    }' '    handle @gmail {' '      route {' '        forward_auth 127.0.0.1:80 {' '          uri /api/stack/landing?entry=google' '        }' '        rewrite * /api/google/linking/auth-url?via=stack' '        reverse_proxy 127.0.0.1:80' '      }' '    }' '    handle {' '      reverse_proxy 127.0.0.1:80' '    }' '  }' '}' | exec caddy run --config /dev/stdin --adapter caddyfile"
+  ],
+  "env": [
+    {"key": "com.microstacks.block.bind", "value": "true"},
+    {"key": "INBOX_GATEWAY_LOCAL_GOOGLE_ENTRY", "value": "true"}
+  ],
+  "endpoints": [{"port": 80, "protocol": "tcp"}],
+  "mode": "relative",
+  "health": {"disabled": true}
+}

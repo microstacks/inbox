@@ -356,16 +356,21 @@ async function exerciseInboxHandoff(t, local) {
   assert.equal(requests, 3);
 }
 
-test("the Google SDK exchanges and refreshes using the same opaque Pipes handle", { skip: !googleSdk }, async (t) => {
+test("the Google SDK exchanges and refreshes on the mounted /google/token URL", { skip: !googleSdk }, async (t) => {
   const require = createRequire(resolve(googleSdk, "package.json"));
   const { auth } = require("@googleapis/gmail");
   const handle = `pipes_${randomBytes(32).toString("base64url")}`;
   const requests = [];
+  let redirect = false;
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const form = Object.fromEntries(new URLSearchParams(body));
     requests.push({ path: req.url, ...form });
+    if (redirect && req.url === "/google/token") {
+      res.writeHead(307, { Location: "/unexpected-token-target" }).end();
+      return;
+    }
     res.setHeader("Content-Type", "application/json");
     const access = { access_token: `gmail-access-${requests.length}`, expires_in: 3600 };
     res.end(JSON.stringify(form.grant_type === "authorization_code" ? { ...access, refresh_token: handle } : access));
@@ -374,14 +379,15 @@ test("the Google SDK exchanges and refreshes using the same opaque Pipes handle"
   t.after(() => server.close());
   delete process.env.INBOX_GOOGLE_BROKER_URL;
   process.env.INBOX_WORKOS_PIPES_ORIGIN = "https://stackhub.example";
+  process.env.INBOX_GMAIL_TOKEN_URL = `http://127.0.0.1:${server.address().port}/google/token`;
   t.after(() => {
     delete process.env.INBOX_WORKOS_PIPES_ORIGIN;
+    delete process.env.INBOX_GMAIL_TOKEN_URL;
     process.env.INBOX_GOOGLE_BROKER_URL = broker;
   });
   const options = adapter.brokerGoogleClient(inbox, inbox + "/api/google/linking/callback");
   const path = new URL(options.endpoints.oauth2TokenUrl).pathname;
-  assert.equal(path, "/api/inbox/gmail/v1/google/token");
-  options.endpoints.oauth2TokenUrl = `http://127.0.0.1:${server.address().port}${path}`;
+  assert.equal(path, "/google/token");
   const client = new auth.OAuth2(options);
   const proof = desktopGoogleLinkVerifier("signed-local-state", "test-secret");
   const { tokens } = await client.getToken({ code: "inbox-one-time-code", codeVerifier: proof });
@@ -393,6 +399,9 @@ test("the Google SDK exchanges and refreshes using the same opaque Pipes handle"
   assert.equal(requests[0].code_verifier, proof);
   assert.equal(requests[1].refresh_token, handle);
   assert.ok(requests.every(request => request.path === path && request.client_secret === owner));
+  redirect = true;
+  await assert.rejects(client.refreshAccessToken());
+  assert.ok(requests.every(request => request.path === path), "must not forward credentials through redirects");
 });
 
 test("the Google SDK links Gmail and refreshes through the broker", { skip: !googleSdk }, async (t) => {
