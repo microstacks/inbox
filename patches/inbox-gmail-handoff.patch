@@ -1,5 +1,5 @@
 diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
-index f9b6237..df8a594 100644
+index f9b6237..dd86da2 100644
 --- a/apps/web/app/api/google/broker/authorize/route.ts
 +++ b/apps/web/app/api/google/broker/authorize/route.ts
 @@ -1,8 +1,10 @@
@@ -22,12 +22,14 @@ index f9b6237..df8a594 100644
    usesWorkosGmailPipes,
  } from "@/utils/gmail/broker-oauth";
  
-@@ -31,11 +34,15 @@ export async function GET(req: NextRequest) {
+@@ -31,11 +34,17 @@ export async function GET(req: NextRequest) {
    const headers = { Authorization: "Bearer " + installationSecret() };
    const base = env.NEXT_PUBLIC_BASE_URL;
    const secure = new URL(base).protocol === "https:";
 +  const direct = usesInboxGmailHandoff(base);
-+  const binding = session && createHash("sha256").update(session.session.token).digest("base64url");
++  const binding = session
++    ? createHash("sha256").update(session.session.token).digest("base64url")
++    : undefined;
 +  const resume = params.has("resume");
  
 -  if (params.has("attempt")) {
@@ -41,7 +43,7 @@ index f9b6237..df8a594 100644
        return response({ error: "This sign-in attempt has expired." }, 404);
      }
      try {
-@@ -45,12 +52,13 @@ export async function GET(req: NextRequest) {
+@@ -45,12 +54,13 @@ export async function GET(req: NextRequest) {
        if (check.status === 404) return response({ error: "This sign-in attempt has expired." }, 404);
        if (!check.ok) return response({ status: "pending" }, 503);
        const { status } = await check.json();
@@ -57,7 +59,7 @@ index f9b6237..df8a594 100644
        complete.cookies.set(BROKER_COOKIE, "", { httpOnly: true, secure, path: BROKER_AUTHORIZE_PATH, maxAge: 0 });
        return complete;
      } catch {
-@@ -75,21 +83,51 @@ export async function GET(req: NextRequest) {
+@@ -75,21 +85,51 @@ export async function GET(req: NextRequest) {
      if (pipes && path !== "/api/google/linking/callback") {
        return response({ error: "Sign in with StackHub, then connect Gmail from Inbox." }, 400);
      }
@@ -91,7 +93,7 @@ index f9b6237..df8a594 100644
 +    const link = brokerConsentUrl(authorization, id, direct).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
      const nonce = randomBytes(18).toString("base64url");
 +    if (direct) {
-+      if (typeof handoff !== "string" || !BROKER_ID.test(handoff)) throw new Error("Invalid Gmail handoff");
++      if (!binding || typeof handoff !== "string" || !BROKER_ID.test(handoff)) throw new Error("Invalid Gmail handoff");
 +      const page = new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Connecting Gmail</title>
 +<form method="post" action="${link}"><input type="hidden" name="handoff" value="${handoff}">
 +<noscript><button type="submit">Continue to Google</button></noscript></form>
