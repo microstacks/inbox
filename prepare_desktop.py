@@ -22,6 +22,7 @@ PATCH = ROOT / "patches" / "google-desktop.patch"
 BROKER_PATCH = ROOT / "patches" / "google-broker.patch"
 WORKOS_PATCH = ROOT / "patches" / "workos-device.patch"
 PIPES_PATCH = ROOT / "patches" / "workos-pipes.patch"
+GMAIL_HANDOFF_PATCH = ROOT / "patches" / "inbox-gmail-handoff.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
@@ -39,7 +40,7 @@ def checkout(directory):
     git("init", "--quiet")
     git("fetch", "--quiet", "--depth=1", UPSTREAM, REVISION)
     git("checkout", "--quiet", "--detach", REVISION)
-    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH):
+    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH, GMAIL_HANDOFF_PATCH):
         git("apply", "--check", str(patch))
         git("apply", str(patch))
 

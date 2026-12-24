@@ -15,7 +15,8 @@ short-lived Gmail tokens. Inbox calls Gmail directly. This mode does not use
    `userinfo.email`, and `userinfo.profile` on that client. For a Google
    app still in Testing, use a configured test user.
 2. In **WorkOS > Applications > StackHub > Redirects**, register the exact
-   StackHub backend HTTPS origin with `/api/inbox/gmail/callback` appended.
+   StackHub backend HTTPS origin with `/api/gmail/callback` appended.
+   Inbox and DaMail share this callback.
    This is a different redirect from the WorkOS URL registered in Google.
    Do not register it against the local Inbox hostname.
 3. Deploy the updated StackHub backend with its existing `WORKOS_API_KEY`
@@ -27,16 +28,17 @@ short-lived Gmail tokens. Inbox calls Gmail directly. This mode does not use
    it to the environment's actual token audience. When enabled, the backend
    applies its database migrations before accepting requests.
 4. Confirm `GET /api/inbox/gmail/health` on that backend returns
-   `{"ok":true,"provider":"workos-pipes"}`. This checks that the routes are
-   enabled, not that a Gmail account has authorized them.
+   `{"ok":true,"provider":"workos-pipes","browser_handoff":true}`. This
+   checks that the routes are enabled, not that a Gmail account has authorized them.
 
-The staging browser must sign into the hosted StackHub site as the same
-WorkOS account used in Inbox. To start a new Gmail connection, an Inbox
-session needs a recent StackHub sign-in; the short-lived proof is encrypted
-on the Inbox server and never sent to the browser. After connecting, mail
-sync uses a mailbox-specific refresh handle and does not rely on a browser
-session. Reconnect Gmail accounts previously linked through the old broker;
-Inbox does not send their legacy refresh handles to WorkOS for redemption.
+On `http://inbox.microstacks.local`, **Connect Gmail** opens Google consent
+without another hosted StackHub sign-in. The return is tied to the browser
+and Inbox session that started the connection. To connect a new mailbox,
+the Inbox session needs a recent StackHub sign-in; the short-lived proof is
+encrypted on the Inbox server and never sent to the browser. After connecting,
+mail sync uses a mailbox-specific refresh handle and does not rely on a
+browser session. Reconnect Gmail accounts previously linked through the old
+broker; Inbox does not send their legacy refresh handles to WorkOS for redemption.
 
 ## Publish a candidate
 

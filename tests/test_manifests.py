@@ -142,11 +142,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], publisher)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
 
-    def test_public_manifest_uses_stackhub_broker(self):
+    def test_preview_manifest_uses_stackhub_pipes(self):
         root = load(".block")
         settings = env(root)
         self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
-        self.assertEqual(settings["INBOX_GOOGLE_BROKER_URL"], "https://auth.stackhub.cloud")
+        self.assertRegex(settings["INBOX_WORKOS_PIPES_ORIGIN"], r"^https://[^/]+$")
+        self.assertNotIn("INBOX_GOOGLE_BROKER_URL", settings)
         self.assertEqual(settings["AUTH_URL"], "http://inbox.microstacks.local")
         self.assertEqual(settings["AUTH_URL"], settings["NEXT_PUBLIC_BASE_URL"])
         self.assertNotIn("INBOX_GOOGLE_DESKTOP_OAUTH", settings)

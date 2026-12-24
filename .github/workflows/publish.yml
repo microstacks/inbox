@@ -110,7 +110,9 @@ jobs:
             --workos-client-id client_01MAKDXZQ4YDAZP41R4PP9CPD7 > "$RUNNER_TEMP/block.json"
           pipes_origin=$(jq -er '.env[] | select(.key == "INBOX_WORKOS_PIPES_ORIGIN") | .value' "$RUNNER_TEMP/block.json")
           curl -fsS --retry 3 --retry-max-time 150 --max-time 65 "$pipes_origin/api/inbox/gmail/health" |
-            jq -e '.ok == true and .provider == "workos-pipes"' >/dev/null
+            jq -e '.ok == true and .provider == "workos-pipes" and .browser_handoff == true' >/dev/null
+          callback=$(curl -fsS --max-time 20 -o /dev/null -w '%{http_code} %{redirect_url}' "$pipes_origin/api/gmail/callback")
+          [[ "$callback" == "303 $pipes_origin/api/gmail/complete" ]]
           mv "$RUNNER_TEMP/block.json" .block
           if ! git diff --quiet -- .block; then
             git config user.name 'github-actions[bot]'
