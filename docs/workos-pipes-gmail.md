@@ -133,9 +133,10 @@ branch is not changed by this publish.
 The Inbox repository's `DOCKERHUB_USERNAME` variable and `DOCKERHUB_TOKEN`
 secret must have write access to all three public Docker Hub repositories:
 `microstacks/inbox-zero`, `microstacks/stackhub-auth`, and
-`microstacks/google-authorization`. The component source repositories must
-also be public so CI can check out their pinned revisions. When updating a
-component, update its revision in `.github/workflows/publish.yml`.
+`microstacks/google-authorization`. The component source repositories,
+`Stackhub-cloud/auth` and `Stackhub-cloud/google`, must be public so CI can
+check out their pinned revisions. When updating a component, update its
+revision in `.github/workflows/publish.yml`.
 
 To assemble the preview locally instead, pass a built Inbox digest and the
 local component checkouts:

@@ -143,13 +143,13 @@ jobs:
         run: python3 -m unittest discover -s tests
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          repository: Stackhub-cloud/stackhub-auth
+          repository: Stackhub-cloud/auth
           ref: ${{ env.AUTH_REVISION }}
           path: _components/auth
           persist-credentials: false
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          repository: Stackhub-cloud/google-authorization
+          repository: Stackhub-cloud/google
           ref: ${{ env.GOOGLE_REVISION }}
           path: _components/google
           persist-credentials: false
@@ -206,13 +206,13 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          repository: Stackhub-cloud/stackhub-auth
+          repository: Stackhub-cloud/auth
           ref: ${{ env.AUTH_REVISION }}
           path: _components/auth
           persist-credentials: false
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
-          repository: Stackhub-cloud/google-authorization
+          repository: Stackhub-cloud/google
           ref: ${{ env.GOOGLE_REVISION }}
           path: _components/google
           persist-credentials: false
