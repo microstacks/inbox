@@ -17,12 +17,13 @@ new file mode 100644
 index 0000000..fbf1780
 --- /dev/null
 +++ b/apps/web/app/(landing)/login/StackHubSignIn.tsx
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,141 @@
 +"use client";
 +
 +import { ExternalLink } from "lucide-react";
 +import { useEffect, useState } from "react";
 +import { Button } from "@/components/ui/button";
++import { workosDeviceRequest } from "@/utils/auth/workos-device-request";
 +
 +type Attempt = {
 +  attemptId: string;
@@ -63,13 +64,7 @@ index 0000000..fbf1780
 +        return;
 +      }
 +      try {
-+        const response = await fetch(`${endpoint}/poll`, {
-+          method: "POST",
-+          credentials: "same-origin",
-+          headers: { "Content-Type": "application/json" },
-+          body: JSON.stringify({ attemptId: attempt.attemptId }),
-+          signal: controller.signal,
-+        });
++        const response = await fetch(`${endpoint}/poll`, workosDeviceRequest(attempt.attemptId, controller.signal));
 +        if (controller.signal.aborted) return;
 +        if (response.status === 429 || response.status >= 500) {
 +          schedule(10);
@@ -114,10 +109,7 @@ index 0000000..fbf1780
 +  async function start() {
 +    setState({ status: "starting" });
 +    try {
-+      const response = await fetch(`${endpoint}/start`, {
-+        method: "POST",
-+        credentials: "same-origin",
-+      });
++      const response = await fetch(`${endpoint}/start`, workosDeviceRequest());
 +      if (!response.ok) throw new Error("Sign-in failed");
 +      const { expiresIn, ...attempt } = await response.json();
 +      setState({
@@ -131,12 +123,7 @@ index 0000000..fbf1780
 +
 +  function cancel(attemptId: string) {
 +    setState({ status: "idle" });
-+    void fetch(`${endpoint}/cancel`, {
-+      method: "POST",
-+      credentials: "same-origin",
-+      headers: { "Content-Type": "application/json" },
-+      body: JSON.stringify({ attemptId }),
-+    }).catch(() => {});
++    void fetch(`${endpoint}/cancel`, workosDeviceRequest(attemptId)).catch(() => {});
 +  }
 +
 +  if (state.status === "waiting") {
@@ -171,6 +158,20 @@ index 0000000..fbf1780
 +      {state.status === "failed" && <p role="alert" className="text-sm text-destructive">{state.message}</p>}
 +    </div>
 +  );
++}
+diff --git a/apps/web/utils/auth/workos-device-request.ts b/apps/web/utils/auth/workos-device-request.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/web/utils/auth/workos-device-request.ts
+@@ -0,0 +1,9 @@
++export function workosDeviceRequest(attemptId?: string, signal?: AbortSignal) {
++  return {
++    method: "POST",
++    credentials: "same-origin",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify(attemptId === undefined ? {} : { attemptId }),
++    signal,
++  } satisfies RequestInit;
 +}
 diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
 index 587efdf..9e210c1 100644

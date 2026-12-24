@@ -25,6 +25,9 @@ const { createWorkosDeviceClient, getWorkosDeviceConfig } = await import(
 const { workosDevicePlugin } = await import(
   pathToFileURL(resolve(source, "apps/web/utils/auth/workos-device-plugin.ts")).href
 );
+const { workosDeviceRequest } = await import(
+  pathToFileURL(resolve(source, "apps/web/utils/auth/workos-device-request.ts")).href
+);
 
 test("public device sign-in creates an Inbox session without connecting a mailbox", async t => {
   const issuer = "https://stackhub-test.authkit.app";
@@ -81,15 +84,15 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
     ), async (sessionToken, accessToken) => { savedProofs.push({ sessionToken, accessToken }); })],
   });
 
-  async function post(path, body, cookie, origin = baseURL) {
+  async function post(path, { attemptId } = {}, cookie, origin = baseURL) {
+    const request = workosDeviceRequest(attemptId);
     return app.handler(new Request(`${baseURL}/api/auth/workos/device/${path}`, {
-      method: "POST",
-      headers: { origin, "Content-Type": "application/json", ...(cookie && { cookie }) },
-      body: JSON.stringify(body),
+      ...request,
+      headers: { ...request.headers, origin, ...(cookie && { cookie }) },
     }));
   }
   async function start() {
-    const response = await post("start", {});
+    const response = await post("start");
     assert.equal(response.status, 200);
     const setCookie = response.headers.getSetCookie().find(value => value.includes("stackhub_device"));
     assert.match(setCookie, /HttpOnly/i);
@@ -105,7 +108,10 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
   const sessionCookie = response => response.headers.getSetCookie().find(value => value.includes("session_token"))?.split(";")[0];
   const read = cookie => app.handler(new Request(`${baseURL}/api/auth/get-session`, { headers: { cookie } }));
 
-  assert.equal((await post("start", {}, undefined, "https://untrusted.example")).status, 403);
+  const firstRequest = new Request(`${baseURL}/api/auth/workos/device/start`, workosDeviceRequest());
+  assert.equal(firstRequest.headers.get("content-type"), "application/json");
+  assert.deepEqual(await firstRequest.json(), {}, "the first request must send JSON before an attempt ID exists");
+  assert.equal((await post("start", undefined, undefined, "https://untrusted.example")).status, 403);
   const attempt = await start();
   assert.equal((await poll(attempt, "https://untrusted.example")).status, 403);
   assert.equal((await (await poll({ attemptId: attempt.attemptId })).json()).status, "expired");
