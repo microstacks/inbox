@@ -170,6 +170,24 @@ class ManifestTests(unittest.TestCase):
             broker_manifest(load(".block"), image, "http://auth.example.com",
                             settings["AUTH_URL"])
 
+    def test_workos_configuration_preserves_gmail_broker_and_uses_only_public_values(self):
+        image = f"microstacks/inbox-zero@sha256:{'a' * 64}"
+        args = (load(".block"), image, "https://auth.stackhub.cloud",
+                "http://inbox.microstacks.local")
+        manifest = broker_manifest(*args, "https://stackhub-test.authkit.app/", "client_inboxtest")
+        settings = env(manifest)
+        self.assertEqual(settings["INBOX_WORKOS_ISSUER"], "https://stackhub-test.authkit.app")
+        self.assertEqual(settings["INBOX_WORKOS_CLIENT_ID"], "client_inboxtest")
+        self.assertEqual(settings["INBOX_GOOGLE_BROKER_URL"], "https://auth.stackhub.cloud")
+        self.assertEqual(settings["AUTH_URL"], "http://inbox.microstacks.local")
+        self.assertEqual(settings["AUTH_SECRET"], env(load(".block"))["AUTH_SECRET"])
+        self.assertEqual(sorted(key for key in settings if "WORKOS" in key),
+                         ["INBOX_WORKOS_CLIENT_ID", "INBOX_WORKOS_ISSUER"])
+        with self.assertRaises(ValueError):
+            broker_manifest(*args, "https://stackhub-test.authkit.app")
+        with self.assertRaises(ValueError):
+            broker_manifest(*args, "http://stackhub-test.authkit.app", "client_inboxtest")
+
     def test_configure_command_accepts_the_client_id_as_an_environment_variable(self):
         client_id = "1234-override.apps.googleusercontent.com"
         result = subprocess.run(

@@ -34,7 +34,7 @@ and avoid recording callback queries, request bodies, and authorization headers.
 ## Configure Inbox
 
 Build and publish a new Inbox image using the repository's
-`prepare_desktop.py publish-image` command. It applies both patches to the
+`prepare_desktop.py publish-image` command. It applies the repository's patches to the
 pinned upstream source. Then generate a broker-enabled root manifest:
 
 ```sh

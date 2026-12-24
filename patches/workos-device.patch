@@ -1,0 +1,643 @@
+diff --git a/apps/web/.env.example b/apps/web/.env.example
+index c80decc..4b23e57 100644
+--- a/apps/web/.env.example
++++ b/apps/web/.env.example
+@@ -28,6 +28,9 @@ QSTASH_NEXT_SIGNING_KEY=
+ QUEUE_BACKEND=
+ 
+ GOOGLE_CLIENT_ID=
++# Sign in to Inbox with a public StackHub WorkOS Connect client (no secret).
++# INBOX_WORKOS_ISSUER=https://your-domain.authkit.app
++# INBOX_WORKOS_CLIENT_ID=client_example
+ GOOGLE_CLIENT_SECRET=
+ GOOGLE_PUBSUB_TOPIC_NAME="projects/abc/topics/xyz"
+ # openssl rand -hex 32
+diff --git a/apps/web/app/(landing)/login/StackHubSignIn.tsx b/apps/web/app/(landing)/login/StackHubSignIn.tsx
+new file mode 100644
+index 0000000..fbf1780
+--- /dev/null
++++ b/apps/web/app/(landing)/login/StackHubSignIn.tsx
+@@ -0,0 +1,154 @@
++"use client";
++
++import { ExternalLink } from "lucide-react";
++import { useEffect, useState } from "react";
++import { Button } from "@/components/ui/button";
++
++type Attempt = {
++  attemptId: string;
++  userCode: string;
++  verificationUrl: string;
++  expiresAt: number;
++  retryAfter: number;
++};
++
++type SignInState =
++  | { status: "idle" | "starting" }
++  | { status: "waiting"; attempt: Attempt }
++  | { status: "failed"; message: string };
++
++const endpoint = "/api/auth/workos/device";
++
++export function StackHubSignIn({ next }: { next?: string | null }) {
++  const [state, setState] = useState<SignInState>({ status: "idle" });
++
++  useEffect(() => {
++    if (state.status !== "waiting") return;
++    const { attempt } = state;
++    const controller = new AbortController();
++    let timer: ReturnType<typeof setTimeout>;
++
++    function schedule(seconds: number) {
++      timer = setTimeout(poll, Math.min(seconds * 1000, Math.max(0, attempt.expiresAt - Date.now())));
++    }
++
++    function fail(message: string) {
++      setState({ status: "failed", message });
++    }
++
++    async function poll() {
++      if (controller.signal.aborted) return;
++      if (Date.now() >= attempt.expiresAt) {
++        fail("This sign-in code expired. Start again for a new code.");
++        return;
++      }
++      try {
++        const response = await fetch(`${endpoint}/poll`, {
++          method: "POST",
++          credentials: "same-origin",
++          headers: { "Content-Type": "application/json" },
++          body: JSON.stringify({ attemptId: attempt.attemptId }),
++          signal: controller.signal,
++        });
++        if (controller.signal.aborted) return;
++        if (response.status === 429 || response.status >= 500) {
++          schedule(10);
++          return;
++        }
++        if (!response.ok) throw new Error("Sign-in failed");
++        const result = await response.json();
++        if (controller.signal.aborted) return;
++        switch (result.status) {
++          case "pending":
++            schedule(Math.max(1, Number(result.retryAfter) || 5));
++            break;
++          case "signed-in":
++            window.location.assign(
++              next ? `/connect-mailbox?${new URLSearchParams({ next })}` : "/connect-mailbox",
++            );
++            break;
++          case "expired":
++            fail("This sign-in attempt expired. Start again for a new code.");
++            break;
++          case "denied":
++            fail("StackHub sign-in was declined.");
++            break;
++          case "existing-account":
++            fail("This email already belongs to an Inbox account. Use your existing sign-in method.");
++            break;
++          default:
++            fail("Inbox could not verify your StackHub sign-in. Please try again.");
++        }
++      } catch {
++        if (!controller.signal.aborted) fail("Could not complete StackHub sign-in. Please try again.");
++      }
++    }
++
++    schedule(attempt.retryAfter);
++    return () => {
++      controller.abort();
++      clearTimeout(timer);
++    };
++  }, [next, state]);
++
++  async function start() {
++    setState({ status: "starting" });
++    try {
++      const response = await fetch(`${endpoint}/start`, {
++        method: "POST",
++        credentials: "same-origin",
++      });
++      if (!response.ok) throw new Error("Sign-in failed");
++      const { expiresIn, ...attempt } = await response.json();
++      setState({
++        status: "waiting",
++        attempt: { ...attempt, expiresAt: Date.now() + expiresIn * 1000 },
++      });
++    } catch {
++      setState({ status: "failed", message: "Could not start StackHub sign-in. Please try again." });
++    }
++  }
++
++  function cancel(attemptId: string) {
++    setState({ status: "idle" });
++    void fetch(`${endpoint}/cancel`, {
++      method: "POST",
++      credentials: "same-origin",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ attemptId }),
++    }).catch(() => {});
++  }
++
++  if (state.status === "waiting") {
++    return (
++      <div className="flex flex-col gap-3">
++        <p className="text-center text-sm text-muted-foreground">
++          Enter this code on StackHub:
++        </p>
++        <output className="select-all text-center font-mono text-xl font-semibold">
++          {state.attempt.userCode}
++        </output>
++        <Button asChild>
++          <a href={state.attempt.verificationUrl} target="_blank" rel="noreferrer">
++            Open StackHub <ExternalLink className="size-4" />
++          </a>
++        </Button>
++        <p role="status" className="text-center text-sm text-muted-foreground">
++          Waiting for approval
++        </p>
++        <Button variant="ghost" type="button" onClick={() => cancel(state.attempt.attemptId)}>
++          Cancel
++        </Button>
++      </div>
++    );
++  }
++
++  return (
++    <div className="flex flex-col gap-3">
++      <Button size="lg" type="button" loading={state.status === "starting"} onClick={start}>
++        Sign in with StackHub
++      </Button>
++      {state.status === "failed" && <p role="alert" className="text-sm text-destructive">{state.message}</p>}
++    </div>
++  );
++}
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index 587efdf..9e210c1 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -3,12 +3,14 @@ import type { Metadata } from "next";
+ import { redirect } from "next/navigation";
+ import Link from "next/link";
+ import { LoginForm } from "@/app/(landing)/login/LoginForm";
++import { StackHubSignIn } from "@/app/(landing)/login/StackHubSignIn";
+ import {
+   getEmailAlreadyLinkedDescription,
+   getRequiresReconsentDescription,
+ } from "@/app/(landing)/login/messages";
+ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
++import { getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
+ import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+@@ -45,6 +47,16 @@ export default async function AuthenticationPage(props: {
+   }
+ 
+   const enabledProviders = Array.from(getEnabledLoginProviders());
++  const stackHubSignIn = !!getWorkosDeviceConfig(env.INBOX_WORKOS_ISSUER, env.INBOX_WORKOS_CLIENT_ID);
++  const providerForm = (
++    <Suspense>
++      <LoginForm
++        enabledProviders={enabledProviders}
++        useGoogleOauthEmulator={isGoogleOauthEmulationEnabled()}
++        connectGmail={isDesktopGoogleOauth() || !!brokerOrigin()}
++      />
++    </Suspense>
++  );
+ 
+   return (
+     <div className="flex min-h-screen flex-col justify-center py-10 text-foreground">
+@@ -56,13 +68,17 @@ export default async function AuthenticationPage(props: {
+           </p>
+         </div>
+         <div className="mt-4">
+-          <Suspense>
+-            <LoginForm
+-              enabledProviders={enabledProviders}
+-              useGoogleOauthEmulator={isGoogleOauthEmulationEnabled()}
+-              connectGmail={isDesktopGoogleOauth() || !!brokerOrigin()}
+-            />
+-          </Suspense>
++          {stackHubSignIn ? (
++            <div className="space-y-4 px-4">
++              <StackHubSignIn next={nextPath} />
++              <details>
++                <summary className="cursor-pointer text-center text-sm text-muted-foreground">
++                  Other sign-in options
++                </summary>
++                <div className="mt-3">{providerForm}</div>
++              </details>
++            </div>
++          ) : providerForm}
+         </div>
+ 
+         {searchParams?.error && <ErrorAlert error={searchParams?.error} />}
+diff --git a/apps/web/env.ts b/apps/web/env.ts
+index cb59271..373f130 100644
+--- a/apps/web/env.ts
++++ b/apps/web/env.ts
+@@ -62,6 +62,8 @@ const parsedEnv = createEnv({
+     ),
+ 
+     AUTH_SECRET: z.string().optional(),
++    INBOX_WORKOS_ISSUER: z.string().optional(),
++    INBOX_WORKOS_CLIENT_ID: z.string().optional(),
+     SCIM_CREDENTIAL_HASH_SECRET: z.string().min(32).optional(),
+     NEXTAUTH_SECRET: z.string().optional(),
+     AUTH_ALLOWED_EMAILS: z
+diff --git a/apps/web/proxy.ts b/apps/web/proxy.ts
+index 80c3395..364c180 100644
+--- a/apps/web/proxy.ts
++++ b/apps/web/proxy.ts
+@@ -31,6 +31,12 @@ export function proxy(request: NextRequest) {
+     }
+     return new NextResponse(null, { status: 421 });
+   }
++  if (request.method === "GET" && request.nextUrl.pathname === "/" &&
++      process.env.INBOX_WORKOS_ISSUER && process.env.INBOX_WORKOS_CLIENT_ID) {
++    return NextResponse.redirect(
++      new URL("/login", process.env.NEXT_PUBLIC_BASE_URL ?? request.nextUrl.origin),
++    );
++  }
+   const response = negotiate(request);
+   if (request.method === "POST" && request.headers.has("next-action")) {
+     stampDeploymentId(response);
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 002d2da..6c00d59 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -62,6 +62,8 @@ import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
+ import { getAppleClientSecret } from "@/utils/auth/apple-client-secret";
+ import { reconcileMicrosoftAccountSubject } from "@/utils/auth/microsoft-account-subject";
+ import { getScimOptions, assertScimUserActive } from "@/utils/auth/scim";
++import { createWorkosDeviceClient, getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
++import { workosDevicePlugin } from "@/utils/auth/workos-device-plugin";
+ import prisma from "@/utils/prisma";
+ import {
+   getAuthProviderFromContext,
+@@ -87,6 +89,10 @@ const useGoogleOauthEmulator = isGoogleOauthEmulationEnabled();
+ const useGoogleDesktopClient = isDesktopGoogleOauth();
+ const useGoogleBroker = !!brokerOrigin();
+ const useMicrosoftOauthEmulator = isMicrosoftEmulationEnabled();
++const workosDeviceConfig = getWorkosDeviceConfig(
++  env.INBOX_WORKOS_ISSUER,
++  env.INBOX_WORKOS_CLIENT_ID,
++);
+ 
+ // Register only configured OAuth providers so clients can't start disabled
+ // providers by posting directly to `/api/auth/sign-in/social`.
+@@ -298,6 +304,7 @@ export const betterAuthConfig = betterAuth({
+   }),
+   plugins: [
+     emailOtpPlugin,
++    ...(workosDeviceConfig ? [workosDevicePlugin(createWorkosDeviceClient(workosDeviceConfig))] : []),
+     adminSso({
+       disableImplicitSignUp: false,
+       organizationProvisioning: { disabled: true },
+diff --git a/apps/web/utils/auth/workos-device-client.ts b/apps/web/utils/auth/workos-device-client.ts
+new file mode 100644
+index 0000000..da73236
+--- /dev/null
++++ b/apps/web/utils/auth/workos-device-client.ts
+@@ -0,0 +1,118 @@
++import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
++import { z } from "zod";
++
++const scope = "openid profile email";
++const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
++const deviceResponse = z.object({
++  device_code: z.string().min(1).max(4096),
++  user_code: z.string().min(1).max(40),
++  verification_uri: z.url(),
++  expires_in: z.number().int().positive(),
++  interval: z.number().int().min(1).max(60).default(5),
++});
++const identityClaims = z.object({
++  sub: z.string().min(1).max(255),
++  email: z.email().max(254),
++  email_verified: z.literal(true),
++  name: z.string().trim().min(1).max(150).optional(),
++});
++
++export function getWorkosDeviceConfig(issuer?: string, clientId?: string) {
++  if (!issuer && !clientId) return null;
++  const url = issuer && URL.parse(issuer);
++  if (!url || url.protocol !== "https:" || url.username || url.password ||
++      url.pathname !== "/" || url.search || url.hash ||
++      !clientId || !/^client_[a-z0-9]{4,128}$/i.test(clientId)) {
++    throw new Error("Set the WorkOS AuthKit HTTPS origin and public Connect client ID.");
++  }
++  return { issuer: url.origin, clientId };
++}
++
++export function createWorkosDeviceClient(
++  config: NonNullable<ReturnType<typeof getWorkosDeviceConfig>>,
++  fetcher: typeof fetch = fetch,
++) {
++  const keys = createRemoteJWKSet(new URL("/oauth2/jwks", config.issuer), {
++    [customFetch]: fetcher,
++  });
++
++  return {
++    async start() {
++      const { response, body } = await post("/oauth2/device_authorization", {
++        scope,
++      });
++      if (!response.ok) throw new Error("WorkOS device authorization failed.");
++      const issued = deviceResponse.parse(body);
++      const verification = new URL(issued.verification_uri);
++      if (verification.origin !== config.issuer || verification.username ||
++          verification.password || verification.hash) {
++        throw new Error("Unexpected WorkOS verification URL.");
++      }
++      return {
++        deviceCode: issued.device_code,
++        userCode: issued.user_code,
++        verificationUrl: verification.href,
++        expiresIn: Math.min(issued.expires_in, 600),
++        interval: issued.interval,
++      };
++    },
++    async poll(deviceCode: string) {
++      const { response, body } = await post("/oauth2/token", {
++        grant_type: deviceGrant,
++        device_code: deviceCode,
++      });
++      if (!response.ok) {
++        const reason = z.object({ error: z.string() }).safeParse(body).data?.error;
++        switch (reason) {
++          case "authorization_pending":
++            return { status: "pending" } as const;
++          case "slow_down":
++            return { status: "slow-down" } as const;
++          case "access_denied":
++            return { status: "denied" } as const;
++          case "expired_token":
++            return { status: "expired" } as const;
++          default:
++            if (response.status === 429 || response.status >= 500) {
++              return { status: "slow-down" } as const;
++            }
++            throw new Error("WorkOS device verification failed.");
++        }
++      }
++
++      const { id_token } = z.object({ id_token: z.string().min(1).max(16_384) }).parse(body);
++      const { payload } = await jwtVerify(id_token, keys, {
++        issuer: config.issuer,
++        audience: config.clientId,
++        algorithms: ["RS256"],
++        requiredClaims: ["sub", "iat", "exp"],
++      });
++      if ((Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId) ||
++          (payload.azp !== undefined && payload.azp !== config.clientId)) {
++        throw new Error("Unexpected WorkOS authorized party.");
++      }
++
++      const claims = identityClaims.parse(payload);
++      return {
++        status: "approved",
++        identity: {
++          accountId: `${config.issuer}#${claims.sub}`,
++          email: claims.email.toLowerCase(),
++          name: claims.name || claims.email,
++        },
++      } as const;
++    },
++  };
++
++  async function post(path: string, params: Record<string, string>) {
++    const response = await fetcher(new URL(path, config.issuer), {
++      method: "POST",
++      body: new URLSearchParams({ client_id: config.clientId, ...params }),
++      headers: { Accept: "application/json" },
++      cache: "no-store",
++      redirect: "error",
++      signal: AbortSignal.timeout(8000),
++    });
++    return { response, body: await response.json().catch(() => null) };
++  }
++}
+diff --git a/apps/web/utils/auth/workos-device-plugin.ts b/apps/web/utils/auth/workos-device-plugin.ts
+new file mode 100644
+index 0000000..884608f
+--- /dev/null
++++ b/apps/web/utils/auth/workos-device-plugin.ts
+@@ -0,0 +1,194 @@
++import { createHash, randomBytes } from "node:crypto";
++import { HIDE_METADATA, type BetterAuthPlugin } from "better-auth";
++import {
++  APIError,
++  createAuthEndpoint,
++  getSessionFromCtx,
++} from "better-auth/api";
++import { setSessionCookie } from "better-auth/cookies";
++import { z } from "zod";
++import type { createWorkosDeviceClient } from "./workos-device-client";
++
++const path = "/workos/device";
++const cookieName = "stackhub_device";
++const providerId = "workos-connect";
++const maxAttempts = 256;
++const requestBody = z.object({ attemptId: z.string().length(64) }).strict();
++
++type Attempt = {
++  deviceCode: string;
++  expiresAt: number;
++  nextPoll: number;
++  interval: number;
++  inFlight: boolean;
++};
++
++export function workosDevicePlugin(
++  client: ReturnType<typeof createWorkosDeviceClient>,
++) {
++  // The Inbox stack runs one Web task. A restart expires pending approvals, not Inbox sessions.
++  const attempts = new Map<string, Attempt>();
++  let starting = 0;
++
++  return {
++    id: "stackhub-device-sign-in",
++    rateLimit: [
++      { pathMatcher: (value) => value === `${path}/start`, window: 60, max: 10 },
++      { pathMatcher: (value) => value === `${path}/poll`, window: 60, max: 40 },
++    ],
++    endpoints: {
++      startWorkosDevice: createAuthEndpoint(
++        `${path}/start`,
++        { method: "POST", metadata: HIDE_METADATA },
++        async (ctx) => {
++          requireSameOrigin(ctx.context.baseURL, ctx.headers);
++          if (await getSessionFromCtx(ctx)) throw alreadySignedIn();
++          const now = Date.now();
++          for (const [id, attempt] of attempts) {
++            if (attempt.expiresAt <= now) attempts.delete(id);
++          }
++          const cookie = ctx.context.createAuthCookie(cookieName, attemptCookieOptions(ctx.context.baseURL));
++          const oldId = attemptFromCookie(ctx.getCookie(cookie.name));
++          if (oldId) attempts.delete(oldId);
++          if (attempts.size + starting >= maxAttempts) {
++            throw new APIError("TOO_MANY_REQUESTS", { message: "Try again shortly." });
++          }
++          starting++;
++          let issued: Awaited<ReturnType<typeof client.start>>;
++          try {
++            issued = await client.start();
++          } catch {
++            throw new APIError("BAD_GATEWAY", { message: "StackHub sign-in is unavailable." });
++          } finally {
++            starting--;
++          }
++
++          const browserToken = randomBytes(32).toString("base64url");
++          const attemptId = hash(browserToken);
++          const expiresAt = Date.now() + issued.expiresIn * 1000;
++          attempts.set(attemptId, {
++            deviceCode: issued.deviceCode,
++            expiresAt,
++            interval: issued.interval,
++            nextPoll: Date.now() + issued.interval * 1000,
++            inFlight: false,
++          });
++          ctx.setCookie(cookie.name, browserToken, {
++            ...cookie.attributes,
++            maxAge: issued.expiresIn,
++          });
++          ctx.setHeader("Cache-Control", "no-store");
++          return ctx.json({
++            attemptId,
++            userCode: issued.userCode,
++            verificationUrl: issued.verificationUrl,
++            expiresIn: issued.expiresIn,
++            retryAfter: issued.interval,
++          });
++        },
++      ),
++      pollWorkosDevice: createAuthEndpoint(
++        `${path}/poll`,
++        { method: "POST", body: requestBody, metadata: HIDE_METADATA },
++        async (ctx) => {
++          requireSameOrigin(ctx.context.baseURL, ctx.headers);
++          ctx.setHeader("Cache-Control", "no-store");
++          const cookie = ctx.context.createAuthCookie(cookieName, attemptCookieOptions(ctx.context.baseURL));
++          const { attemptId } = ctx.body;
++          if (attemptFromCookie(ctx.getCookie(cookie.name)) !== attemptId) {
++            return ctx.json({ status: "expired" });
++          }
++          const attempt = attempts.get(attemptId);
++          if (!attempt || attempt.expiresAt <= Date.now()) {
++            attempts.delete(attemptId);
++            return ctx.json({ status: "expired" });
++          }
++          if (attempt.inFlight || attempt.nextPoll > Date.now()) {
++            return ctx.json({
++              status: "pending",
++              retryAfter: Math.max(1, Math.ceil((attempt.nextPoll - Date.now()) / 1000)),
++            });
++          }
++
++          attempt.inFlight = true;
++          let result: Awaited<ReturnType<typeof client.poll>>;
++          try {
++            result = await client.poll(attempt.deviceCode);
++          } catch {
++            attempts.delete(attemptId);
++            return ctx.json({ status: "failed" });
++          } finally {
++            attempt.inFlight = false;
++          }
++          if (attempts.get(attemptId) !== attempt || attempt.expiresAt <= Date.now()) {
++            attempts.delete(attemptId);
++            return ctx.json({ status: "expired" });
++          }
++          if (result.status === "pending" || result.status === "slow-down") {
++            if (result.status === "slow-down") attempt.interval += 5;
++            attempt.nextPoll = Date.now() + attempt.interval * 1000;
++            return ctx.json({ status: "pending", retryAfter: attempt.interval });
++          }
++
++          attempts.delete(attemptId);
++          ctx.setCookie(cookie.name, "", { ...cookie.attributes, maxAge: 0 });
++          if (result.status !== "approved") return ctx.json({ status: result.status });
++          if (await getSessionFromCtx(ctx)) throw alreadySignedIn();
++
++          const adapter = ctx.context.internalAdapter;
++          const { accountId, email, name } = result.identity;
++          const existing = await adapter.findAccountOwnerByKey({ providerId, accountId });
++          if (existing?.kind === "orphaned") return ctx.json({ status: "failed" });
++          if (!existing && await adapter.findUserByEmail(email)) {
++            return ctx.json({ status: "existing-account" });
++          }
++          const { user } = existing ?? await adapter.createOAuthUser(
++            { email, name, emailVerified: true },
++            { providerId, accountId },
++          );
++          const session = await adapter.createSession(user.id);
++          await setSessionCookie(ctx, { session, user });
++          return ctx.json({ status: "signed-in" });
++        },
++      ),
++      cancelWorkosDevice: createAuthEndpoint(
++        `${path}/cancel`,
++        { method: "POST", body: requestBody, metadata: HIDE_METADATA },
++        async (ctx) => {
++          requireSameOrigin(ctx.context.baseURL, ctx.headers);
++          const cookie = ctx.context.createAuthCookie(cookieName, attemptCookieOptions(ctx.context.baseURL));
++          if (attemptFromCookie(ctx.getCookie(cookie.name)) === ctx.body.attemptId) {
++            attempts.delete(ctx.body.attemptId);
++            ctx.setCookie(cookie.name, "", { ...cookie.attributes, maxAge: 0 });
++          }
++          return ctx.json({ status: "cancelled" });
++        },
++      ),
++    },
++  } satisfies BetterAuthPlugin;
++}
++
++function requireSameOrigin(baseURL: string, headers?: Headers) {
++  if (headers?.get("origin") !== new URL(baseURL).origin) {
++    throw new APIError("FORBIDDEN", { message: "Open Inbox on its configured origin." });
++  }
++}
++
++function alreadySignedIn() {
++  return new APIError("CONFLICT", { message: "Sign out of Inbox before starting another sign-in." });
++}
++
++function attemptCookieOptions(baseURL: string) {
++  return {
++    path: new URL(baseURL).pathname.replace(/\/$/, "") + path,
++    sameSite: "strict",
++  } as const;
++}
++
++function attemptFromCookie(value?: string | null) {
++  return value && /^[a-zA-Z0-9_-]{43}$/.test(value) ? hash(value) : null;
++}
++
++function hash(value: string) {
++  return createHash("sha256").update(value).digest("hex");
++}
+diff --git a/turbo.json b/turbo.json
+index ae37490..166500a 100644
+--- a/turbo.json
++++ b/turbo.json
+@@ -19,6 +19,8 @@
+         "SCIM_CREDENTIAL_HASH_SECRET",
+         "AUTH_ALLOWED_EMAILS",
+         "AUTH_ALLOWED_EMAIL_DOMAINS",
++        "INBOX_WORKOS_ISSUER",
++        "INBOX_WORKOS_CLIENT_ID",
+ 
+         "GOOGLE_CLIENT_ID",
+         "GOOGLE_CLIENT_SECRET",
+@@ -328,6 +330,8 @@
+         "SCIM_CREDENTIAL_HASH_SECRET",
+         "AUTH_ALLOWED_EMAILS",
+         "AUTH_ALLOWED_EMAIL_DOMAINS",
++        "INBOX_WORKOS_ISSUER",
++        "INBOX_WORKOS_CLIENT_ID",
+         "MCP_SERVER_ENABLED",
+         "MCP_MAILBOX_TOOLS_ENABLED",
+         "AI_SENDER_PATTERN_LEARNING_ENABLED",

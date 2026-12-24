@@ -1,0 +1,64 @@
+# Sign in with StackHub
+
+Use one public WorkOS Connect OAuth application for Inbox. No WorkOS
+secret, Google secret, callback URL, or per-user client registration is
+needed in the Inbox stack. The existing Inbox session secret is still
+generated for each installation.
+
+## Configure WorkOS once
+
+1. Open the [WorkOS dashboard](https://dashboard.workos.com/) and select
+   the AuthKit environment used by StackHub. Use Staging for the first test.
+2. Under **Applications**, create a **Connect OAuth** application named
+   **Inbox Zero**. Choose **Public** at creation and **First-party** for
+   the Inbox client maintained by your team.
+3. Copy its public `client_...` ID and the environment's AuthKit HTTPS
+   origin (for example, `https://example-staging.authkit.app`). Use the
+   AuthKit origin, not the StackHub website and not `api.workos.com`.
+   The device flow does not send a redirect URI or require a CORS origin.
+   Do not register `http://inbox.microstacks.local` as a callback.
+4. Keep AuthKit email verification enabled. Inbox requires a verified
+   email in the signed identity token. The app requests only
+   `openid profile email`; don't add Gmail scopes to this client.
+
+See [WorkOS public OAuth apps](https://workos.com/docs/authkit/connect/oauth#public-applications)
+and [Connect device authorization](https://workos.com/docs/authkit/cli-auth#connect).
+
+## Publish the Inbox stack
+
+Build the patched Inbox image using `prepare_desktop.py publish-image`.
+For an Apple Silicon test build, use `--platform linux/arm64`. Generate
+the manifest with the published digest and the two public values:
+
+```sh
+python3 prepare_desktop.py configure \
+  --image 'microstacks/inbox-zero@sha256:<published-digest>' \
+  --broker https://auth.stackhub.cloud \
+  --public-url http://inbox.microstacks.local \
+  --workos-issuer https://panoramic-conch-67-staging.authkit.app \
+  --workos-client-id client_01MAKDXZQ4YDAZP41R4PP9CPD7 > .block.release
+```
+
+These public values are for StackHub Staging. For production, use the
+production AuthKit origin and the Inbox Zero Connect client registered there.
+
+Review and publish that manifest as `.block` in the Inbox stack. Users
+keep the same deploy command:
+
+```sh
+stack deploy github.com/microstacks/inbox inbox.microstacks.local
+```
+
+After clicking **Sign in with StackHub**, users enter the displayed code
+on WorkOS in a browser tab. Inbox finishes its local session in the
+original tab and opens **Connect your mailbox** if needed. Gmail
+authorization and refresh still use the configured Google broker.
+
+The WorkOS account is stored by issuer and subject, not matched by email
+to an existing Inbox account. Users with an existing Inbox account can
+keep using its original method under **Other sign-in options**. The
+default single Web task keeps pending codes in memory; a restart expires
+pending sign-ins without affecting established Inbox sessions.
+
+Use the default HTTP origin on a trusted local machine or network only;
+use HTTPS when exposing Inbox to an untrusted network.

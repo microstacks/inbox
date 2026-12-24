@@ -36,6 +36,10 @@ Reconnect any accounts previously linked using Desktop OAuth.
 For custom Inbox origins or your own broker, see the
 [Google OAuth broker guide](docs/google-broker.md).
 
+Publishers can add [Sign in with StackHub](docs/workos-device.md) with one
+public WorkOS Connect client. Users sign in to Inbox and connect Gmail
+separately.
+
 ## Model
 
 The image packages the pinned GGUF artifacts from
