@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "28a0d814a602d604e139e13b7fa31e5f",
+  "hash": "b36f8a6ec94da81522af0d375883f9d5",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:ee06a4680a975d37f27f11e732e9a264c7f7737ab1c625ecc59170de1d0bded3"
+    "name": "microstacks/inbox-zero@sha256:39c55e7840b67e52323f03aac7affa1441ca8e4fbbd1f7c872044440fd4f4b8e"
   },
   "command": [
     "/bin/sh"
@@ -97,8 +97,8 @@
       "value": "off"
     },
     {
-      "key": "INBOX_GOOGLE_BROKER_URL",
-      "value": "https://auth.stackhub.cloud"
+      "key": "INBOX_WORKOS_PIPES_ORIGIN",
+      "value": "https://stackhub-oauth.onrender.com"
     },
     {
       "key": "AUTH_URL",
