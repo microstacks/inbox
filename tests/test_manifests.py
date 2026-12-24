@@ -198,6 +198,19 @@ class ManifestTests(unittest.TestCase):
         )
         self.assertEqual(env(json.loads(result.stdout))["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], client_id)
 
+    def test_pipes_manifest_removes_broker_and_never_needs_a_workos_secret(self):
+        image = f"microstacks/inbox-zero@sha256:{'c' * 64}"
+        original = load(".block")
+        settings = env(broker_manifest(load(".block"), image, "https://stackhub.test/",
+                                       "http://inbox.microstacks.local", "https://stackhub-test.authkit.app",
+                                       "client_inboxtest", pipes=True))
+        self.assertEqual(settings["INBOX_WORKOS_PIPES_ORIGIN"], "https://stackhub.test")
+        self.assertEqual(settings["AUTH_SECRET"], env(original)["AUTH_SECRET"])
+        self.assertNotIn("INBOX_GOOGLE_BROKER_URL", settings)
+        self.assertNotIn("WORKOS_API_KEY", settings)
+        with self.assertRaises(ValueError):
+            broker_manifest(load(".block"), image, "https://stackhub.test", settings["AUTH_URL"], pipes=True)
+
     def test_publish_passes_the_next_heap_limit_to_docker(self):
         args = [
             "prepare_desktop.py", "publish-image", "--platform", "linux/amd64",

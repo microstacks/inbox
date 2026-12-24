@@ -73,6 +73,8 @@ After clicking **Sign in with StackHub**, users enter the displayed code
 on WorkOS in a browser tab. Inbox finishes its local session in the
 original tab and opens **Connect your mailbox** if needed. Gmail
 authorization and refresh still use the configured Google broker.
+For a staging deployment that replaces the broker, see [Connect Gmail with
+WorkOS Pipes](workos-pipes-gmail.md).
 
 The WorkOS account is stored by issuer and subject, not matched by email
 to an existing Inbox account. Users with an existing Inbox account can

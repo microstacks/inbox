@@ -33,6 +33,7 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
   const keys = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...await exportJWK(keys.publicKey), kid: "test-key", alg: "RS256" };
   const db = { user: [], account: [], session: [], verification: [] };
+  const savedProofs = [];
   let tokenPolls = 0;
   let decision = "authorization_pending";
   let audience = clientId;
@@ -77,7 +78,7 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
           .setIssuedAt().setExpirationTime("5m").sign(keys.privateKey);
         return Response.json({ id_token: idToken, access_token: "unused-bearer", refresh_token: "unused-refresh" });
       },
-    ))],
+    ), async (sessionToken, accessToken) => { savedProofs.push({ sessionToken, accessToken }); })],
   });
 
   async function post(path, body, cookie, origin = baseURL) {
@@ -121,6 +122,7 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
   assert.deepEqual(await done.json(), { status: "signed-in" });
   const session = await (await read(sessionCookie(done))).json();
   assert.equal(session.user.email, email);
+  assert.deepEqual(savedProofs, [{ sessionToken: db.session[0].token, accessToken: "unused-bearer" }]);
   assert.equal(db.account.length, 1);
   assert.equal(db.account[0].providerId, "workos-connect");
   assert(!JSON.stringify(db).includes("unused-refresh"));
@@ -162,4 +164,5 @@ test("public device sign-in creates an Inbox session without connecting a mailbo
 
   verificationUrl = "https://other.example/device";
   assert.equal((await post("start", {})).status, 502);
+  assert.equal(savedProofs.length, 2, "only verified sign-ins save a server-side proof");
 });

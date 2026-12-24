@@ -21,11 +21,13 @@ REVISION = "cbbd824a8bdb8c59d979d920094589c84be60ea7"
 PATCH = ROOT / "patches" / "google-desktop.patch"
 BROKER_PATCH = ROOT / "patches" / "google-broker.patch"
 WORKOS_PATCH = ROOT / "patches" / "workos-device.patch"
+PIPES_PATCH = ROOT / "patches" / "workos-pipes.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
 DESKTOP_OAUTH = "INBOX_GOOGLE_DESKTOP_OAUTH"
 BROKER_URL = "INBOX_GOOGLE_BROKER_URL"
+PIPES_ORIGIN = "INBOX_WORKOS_PIPES_ORIGIN"
 WORKOS_ISSUER = "INBOX_WORKOS_ISSUER"
 WORKOS_CLIENT_ID = "INBOX_WORKOS_CLIENT_ID"
 
@@ -37,7 +39,7 @@ def checkout(directory):
     git("init", "--quiet")
     git("fetch", "--quiet", "--depth=1", UPSTREAM, REVISION)
     git("checkout", "--quiet", "--detach", REVISION)
-    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH):
+    for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH):
         git("apply", "--check", str(patch))
         git("apply", str(patch))
 
@@ -65,7 +67,7 @@ def configured_manifest(manifest, image, client_id=None):
     manifest["hash"] = hashlib.md5(f"/{image}".encode()).hexdigest()
     manifest["env"] = [
         entry for entry in manifest["env"]
-        if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, WORKOS_ISSUER, WORKOS_CLIENT_ID)
+        if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN, WORKOS_ISSUER, WORKOS_CLIENT_ID)
     ]
     manifest["env"].extend([
         {"key": DESKTOP_CLIENT_ID, "value": client_id},
@@ -83,19 +85,19 @@ def origin(value, allowed):
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, workos_client_id=None):
+def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, workos_client_id=None, *, pipes=False):
     broker = origin(broker, ("https",))
     public_url = origin(public_url, ("http", "https"))
     if not IMAGE_DIGEST.fullmatch(image):
         raise ValueError("Pass a broker-enabled Inbox image pinned by SHA-256 digest")
     settings = {
-        BROKER_URL: broker,
+        (PIPES_ORIGIN if pipes else BROKER_URL): broker,
         "AUTH_URL": public_url,
         "NEXT_PUBLIC_BASE_URL": public_url,
         "GOOGLE_CLIENT_ID": "microstacks-inbox",
         "GOOGLE_CLIENT_SECRET": "unconfigured",
     }
-    if workos_issuer is not None or workos_client_id is not None:
+    if pipes or workos_issuer is not None or workos_client_id is not None:
         if not workos_issuer or not workos_client_id or not re.fullmatch(
             r"client_[a-zA-Z0-9]{4,128}", workos_client_id
         ):
@@ -106,7 +108,8 @@ def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, wor
     manifest["hash"] = hashlib.md5(f"/{image}".encode()).hexdigest()
     manifest["env"] = [
         entry for entry in manifest["env"]
-        if entry["key"] not in {DESKTOP_CLIENT_ID, DESKTOP_OAUTH, WORKOS_ISSUER, WORKOS_CLIENT_ID, *settings}
+        if entry["key"] not in {DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN,
+                                WORKOS_ISSUER, WORKOS_CLIENT_ID, *settings}
     ] + [{"key": key, "value": value} for key, value in settings.items()]
     return manifest
 
@@ -120,9 +123,11 @@ def main():
     build.add_argument("--tag", required=True, help="Use a new, versioned registry tag")
     build.add_argument("--node-heap-mib", type=int, help="Next.js build heap limit (default: 8192 MiB)")
     configure = subparsers.add_parser("configure", help="Set the image and public desktop client ID")
-    configure.add_argument("--client", type=Path, help="Optional Google Desktop client JSON")
+    transport = configure.add_mutually_exclusive_group()
+    transport.add_argument("--client", type=Path, help="Optional Google Desktop client JSON")
     configure.add_argument("--image", required=True)
-    configure.add_argument("--broker", help="Use a published HTTPS OAuth broker instead of Desktop OAuth")
+    transport.add_argument("--broker", help="Use a published HTTPS OAuth broker instead of Desktop OAuth")
+    transport.add_argument("--workos-pipes", help="HTTPS origin of the StackHub backend running Inbox Gmail Pipes")
     configure.add_argument("--public-url", default="http://127.0.0.1", help="Inbox browser origin in broker mode")
     configure.add_argument("--workos-issuer", help="HTTPS AuthKit origin for StackHub sign-in")
     configure.add_argument("--workos-client-id", help="Public WorkOS Connect client ID")
@@ -132,16 +137,15 @@ def main():
             build.error("--node-heap-mib must be positive")
     if options.action == "configure":
         manifest = ROOT / ".block"
-        if options.broker:
-            if options.client:
-                configure.error("--client and --broker cannot be combined")
+        if options.broker or options.workos_pipes:
             result = broker_manifest(json.loads(manifest.read_text()), options.image,
-                                     options.broker, options.public_url,
-                                     options.workos_issuer, options.workos_client_id)
+                                     options.broker or options.workos_pipes, options.public_url,
+                                     options.workos_issuer, options.workos_client_id,
+                                     pipes=bool(options.workos_pipes))
             print(json.dumps(result, indent=2))
             return
         if options.workos_issuer is not None or options.workos_client_id is not None:
-            configure.error("WorkOS sign-in requires --broker for separate Gmail consent")
+            configure.error("WorkOS sign-in requires --broker or --workos-pipes for separate Gmail consent")
         client_id = (
             downloaded_client_id(json.loads(options.client.read_text()))
             if options.client else os.environ.get(DESKTOP_CLIENT_ID)

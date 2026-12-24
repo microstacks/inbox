@@ -1,0 +1,383 @@
+diff --git a/apps/web/.env.example b/apps/web/.env.example
+index 4b23e57..3c92366 100644
+--- a/apps/web/.env.example
++++ b/apps/web/.env.example
+@@ -31,6 +31,7 @@ GOOGLE_CLIENT_ID=
+ # Sign in to Inbox with a public StackHub WorkOS Connect client (no secret).
+ # INBOX_WORKOS_ISSUER=https://your-domain.authkit.app
+ # INBOX_WORKOS_CLIENT_ID=client_example
++# INBOX_WORKOS_PIPES_ORIGIN=https://your-stackhub-backend.example
+ GOOGLE_CLIENT_SECRET=
+ GOOGLE_PUBSUB_TOPIC_NAME="projects/abc/topics/xyz"
+ # openssl rand -hex 32
+diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
+index f85ae75..f9b6237 100644
+--- a/apps/web/app/api/google/broker/authorize/route.ts
++++ b/apps/web/app/api/google/broker/authorize/route.ts
+@@ -1,33 +1,32 @@
+ import { randomBytes } from "node:crypto";
+ import { NextRequest, NextResponse } from "next/server";
+ import { env } from "@/env";
++import { auth } from "@/utils/auth";
++import { loadPipesProof } from "@/utils/gmail/pipes-proof";
+ import {
+   BROKER_AUTHORIZE_PATH,
+   BROKER_COOKIE,
+   BROKER_ID,
+-  brokerOrigin,
++  brokerApiBase,
++  brokerConsentUrl,
+   installationSecret,
+   localCallback,
+   packBrokerAttempt,
+   unpackBrokerAttempt,
++  usesWorkosGmailPipes,
+ } from "@/utils/gmail/broker-oauth";
+ 
+ const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+ const response = (payload: object, status = 200) =>
+   NextResponse.json(payload, { status, headers: noStore });
+ 
+-function authorizeLink(value: string) {
+-  const url = new URL(value);
+-  if (url.origin !== "https://accounts.google.com" ||
+-      url.pathname !== "/o/oauth2/v2/auth" || url.username || url.password) {
+-    throw new Error("Unexpected Google authorization URL");
+-  }
+-  return url.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+-}
+-
+ export async function GET(req: NextRequest) {
+-  const origin = brokerOrigin();
+-  if (!origin) return response({ error: "not_found" }, 404);
++  const api = brokerApiBase();
++  if (!api) return response({ error: "not_found" }, 404);
++  const pipes = usesWorkosGmailPipes();
++  const session = pipes ? await auth(req.headers, { writeCookies: false }) : undefined;
++  const actor = session?.user.id;
++  if (pipes && !actor) return response({ error: "Sign in with StackHub before connecting Gmail." }, 401);
+   const params = req.nextUrl.searchParams;
+   const headers = { Authorization: "Bearer " + installationSecret() };
+   const base = env.NEXT_PUBLIC_BASE_URL;
+@@ -36,11 +35,11 @@ export async function GET(req: NextRequest) {
+   if (params.has("attempt")) {
+     const id = params.get("attempt");
+     const pending = unpackBrokerAttempt(req.cookies.get(BROKER_COOKIE)?.value);
+-    if (!id || !BROKER_ID.test(id) || pending?.id !== id) {
++    if (!id || !BROKER_ID.test(id) || pending?.id !== id || (pipes && pending.actor !== actor)) {
+       return response({ error: "This sign-in attempt has expired." }, 404);
+     }
+     try {
+-      const check = await fetch(origin + "/v1/google/attempts/" + id, {
++      const check = await fetch(api + "/attempts/" + id, {
+         headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+       });
+       if (check.status === 404) return response({ error: "This sign-in attempt has expired." }, 404);
+@@ -73,21 +72,28 @@ export async function GET(req: NextRequest) {
+     return response({ error: "Invalid local Google callback." }, 400);
+   }
+   try {
+-    const start = await fetch(origin + "/v1/google/attempts", {
++    if (pipes && path !== "/api/google/linking/callback") {
++      return response({ error: "Sign in with StackHub, then connect Gmail from Inbox." }, 400);
++    }
++    const accessToken = session && await loadPipesProof(session.session.token);
++    if (pipes && !accessToken) return response({ error: "Sign out and sign in with StackHub again to connect Gmail." }, 401);
++    const start = await fetch(api + "/attempts", {
+       method: "POST",
+       headers: { ...headers, "Content-Type": "application/json" },
+-      body: JSON.stringify({ challenge, scopes: (params.get("scope") || "").split(/\s+/).filter(Boolean) }),
++      body: JSON.stringify({ challenge, scopes: (params.get("scope") || "").split(/\s+/).filter(Boolean),
++        ...(accessToken && { workos_access_token: accessToken }) }),
+       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+     });
+-    if (!start.ok) return response({ error: "Google sign-in is unavailable." }, 502);
++    if (pipes && start.status === 401) return response({ error: "Sign out and sign in with StackHub again to connect Gmail." }, 401);
++    if (!start.ok) return response({ error: pipes ? "Gmail connection is temporarily unavailable." : "Google sign-in is unavailable." }, 502);
+     const { id, authorization } = await start.json();
+     if (typeof id !== "string" || !BROKER_ID.test(id)) throw new Error("Invalid broker response");
+-    const link = authorizeLink(authorization);
++    const link = brokerConsentUrl(authorization, id).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+     const nonce = randomBytes(18).toString("base64url");
+     const page = new NextResponse(`<!doctype html>
+ <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Connect Gmail</title><main><h1>Connect Gmail</h1>
+-<p><a href="${link}" target="_blank" rel="noopener noreferrer">Continue with Google</a></p>
++<p><a href="${link}" target="_blank" rel="noopener noreferrer">${pipes ? "Connect Gmail with StackHub" : "Continue with Google"}</a></p>
+ <p id="status" role="status">Return to this tab after granting access.</p></main>
+ <script nonce="${nonce}">
+ (async function () {
+@@ -115,11 +121,11 @@ export async function GET(req: NextRequest) {
+         "X-Content-Type-Options": "nosniff",
+       },
+     });
+-    page.cookies.set(BROKER_COOKIE, packBrokerAttempt({ id, path, state }), {
++    page.cookies.set(BROKER_COOKIE, packBrokerAttempt({ id, path, state, ...(actor && { actor }) }), {
+       httpOnly: true, secure, sameSite: "lax", path: BROKER_AUTHORIZE_PATH, maxAge: 300,
+     });
+     return page;
+   } catch {
+-    return response({ error: "Google sign-in is unavailable." }, 502);
++    return response({ error: pipes ? "Gmail connection is temporarily unavailable." : "Google sign-in is unavailable." }, 502);
+   }
+ }
+diff --git a/apps/web/env.ts b/apps/web/env.ts
+index 373f130..65c8ca5 100644
+--- a/apps/web/env.ts
++++ b/apps/web/env.ts
+@@ -64,6 +64,7 @@ const parsedEnv = createEnv({
+     AUTH_SECRET: z.string().optional(),
+     INBOX_WORKOS_ISSUER: z.string().optional(),
+     INBOX_WORKOS_CLIENT_ID: z.string().optional(),
++    INBOX_WORKOS_PIPES_ORIGIN: z.string().optional(),
+     SCIM_CREDENTIAL_HASH_SECRET: z.string().min(32).optional(),
+     NEXTAUTH_SECRET: z.string().optional(),
+     AUTH_ALLOWED_EMAILS: z
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 6c00d59..6d18e14 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -64,6 +64,7 @@ import { reconcileMicrosoftAccountSubject } from "@/utils/auth/microsoft-account
+ import { getScimOptions, assertScimUserActive } from "@/utils/auth/scim";
+ import { createWorkosDeviceClient, getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
+ import { workosDevicePlugin } from "@/utils/auth/workos-device-plugin";
++import { savePipesProof } from "@/utils/gmail/pipes-proof";
+ import prisma from "@/utils/prisma";
+ import {
+   getAuthProviderFromContext,
+@@ -304,7 +305,10 @@ export const betterAuthConfig = betterAuth({
+   }),
+   plugins: [
+     emailOtpPlugin,
+-    ...(workosDeviceConfig ? [workosDevicePlugin(createWorkosDeviceClient(workosDeviceConfig))] : []),
++    ...(workosDeviceConfig ? [workosDevicePlugin(
++      createWorkosDeviceClient(workosDeviceConfig),
++      env.INBOX_WORKOS_PIPES_ORIGIN ? savePipesProof : undefined,
++    )] : []),
+     adminSso({
+       disableImplicitSignUp: false,
+       organizationProvisioning: { disabled: true },
+diff --git a/apps/web/utils/auth/workos-device-client.ts b/apps/web/utils/auth/workos-device-client.ts
+index da73236..5a2f1b4 100644
+--- a/apps/web/utils/auth/workos-device-client.ts
++++ b/apps/web/utils/auth/workos-device-client.ts
+@@ -80,7 +80,10 @@ export function createWorkosDeviceClient(
+         }
+       }
+ 
+-      const { id_token } = z.object({ id_token: z.string().min(1).max(16_384) }).parse(body);
++      const { id_token, access_token } = z.object({
++        id_token: z.string().min(1).max(16_384),
++        access_token: z.string().min(1).max(16_384).optional(),
++      }).parse(body);
+       const { payload } = await jwtVerify(id_token, keys, {
+         issuer: config.issuer,
+         audience: config.clientId,
+@@ -95,6 +98,7 @@ export function createWorkosDeviceClient(
+       const claims = identityClaims.parse(payload);
+       return {
+         status: "approved",
++        accessToken: access_token,
+         identity: {
+           accountId: `${config.issuer}#${claims.sub}`,
+           email: claims.email.toLowerCase(),
+diff --git a/apps/web/utils/auth/workos-device-plugin.ts b/apps/web/utils/auth/workos-device-plugin.ts
+index 884608f..85e13c5 100644
+--- a/apps/web/utils/auth/workos-device-plugin.ts
++++ b/apps/web/utils/auth/workos-device-plugin.ts
+@@ -25,6 +25,7 @@ type Attempt = {
+ 
+ export function workosDevicePlugin(
+   client: ReturnType<typeof createWorkosDeviceClient>,
++  savePipesProof?: (sessionToken: string, accessToken: string) => Promise<void>,
+ ) {
+   // The Inbox stack runs one Web task. A restart expires pending approvals, not Inbox sessions.
+   const attempts = new Map<string, Attempt>();
+@@ -147,6 +148,9 @@ export function workosDevicePlugin(
+             { providerId, accountId },
+           );
+           const session = await adapter.createSession(user.id);
++          if (savePipesProof && result.accessToken) {
++            await savePipesProof(session.token, result.accessToken).catch(() => undefined);
++          }
+           await setSessionCookie(ctx, { session, user });
+           return ctx.json({ status: "signed-in" });
+         },
+diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
+index 384b91f..6c63c52 100644
+--- a/apps/web/utils/gmail/broker-oauth.ts
++++ b/apps/web/utils/gmail/broker-oauth.ts
+@@ -4,6 +4,7 @@ export const BROKER_CLIENT_ID = "microstacks-inbox";
+ export const BROKER_AUTHORIZE_PATH = "/api/google/broker/authorize";
+ export const BROKER_COOKIE = "inbox_google_broker_attempt";
+ export const BROKER_ID = /^[A-Za-z0-9_-]{43}$/;
++const PIPES_PATH = "/api/inbox/gmail";
+ 
+ const callbackPaths = new Set([
+   "/api/auth/oauth2/callback/google",
+@@ -11,16 +12,24 @@ const callbackPaths = new Set([
+   "/api/google/linking/callback",
+ ]);
+ 
++export function usesWorkosGmailPipes() {
++  return !!process.env.INBOX_WORKOS_PIPES_ORIGIN;
++}
++
+ export function brokerOrigin() {
+-  if (!process.env.INBOX_GOOGLE_BROKER_URL) return undefined;
++  const pipes = process.env.INBOX_WORKOS_PIPES_ORIGIN;
++  const broker = process.env.INBOX_GOOGLE_BROKER_URL;
++  if (pipes && broker) throw new Error("Configure either WorkOS Pipes or a Google broker");
++  const address = pipes || broker;
++  if (!address) return undefined;
+   if (process.env.INBOX_GOOGLE_DESKTOP_OAUTH === "1" ||
+       process.env.GOOGLE_BASE_URL || process.env.OAUTH_PROXY_URL ||
+       process.env.IS_OAUTH_PROXY_SERVER === "true") {
+     throw new Error("Inbox broker mode cannot be combined with Desktop OAuth, Google emulation, or the preview proxy");
+   }
+-  const url = new URL(process.env.INBOX_GOOGLE_BROKER_URL);
++  const url = new URL(address);
+   if (url.protocol !== "https:" || url.href !== url.origin + "/") {
+-    throw new Error("INBOX_GOOGLE_BROKER_URL must be an HTTPS origin");
++    throw new Error("Gmail connection service must be an HTTPS origin");
+   }
+   return url.origin;
+ }
+@@ -36,9 +45,24 @@ export function installationSecret() {
+     .digest("base64url");
+ }
+ 
+-export function brokerTokenUrl() {
++export function brokerApiBase() {
+   const origin = brokerOrigin();
+-  return origin && origin + "/v1/google/token";
++  return origin && origin + (usesWorkosGmailPipes() ? PIPES_PATH : "") + "/v1/google";
++}
++
++export function brokerTokenUrl() {
++  const base = brokerApiBase();
++  return base && base + "/token";
++}
++
++export function brokerConsentUrl(value: string, id: string) {
++  const url = new URL(value);
++  const pipes = usesWorkosGmailPipes();
++  const origin = pipes ? brokerOrigin() : "https://accounts.google.com";
++  const path = pipes ? `${PIPES_PATH}/authorize/${id}` : "/o/oauth2/v2/auth";
++  if (url.origin !== origin || url.pathname !== path || url.username || url.password ||
++      (pipes && (url.search || url.hash))) throw new Error("Unexpected Gmail authorization URL");
++  return url.href;
+ }
+ 
+ export function brokerAuthorizeUrl(base: string) {
+@@ -104,7 +128,7 @@ export function localCallback(value: string, base: string) {
+   return url.pathname;
+ }
+ 
+-type Attempt = { id: string; path: string; state: string };
++type Attempt = { id: string; path: string; state: string; actor?: string };
+ export function packBrokerAttempt(attempt: Attempt) {
+   const data = Buffer.from(JSON.stringify(attempt)).toString("base64url");
+   return data + "." + sign(data);
+@@ -124,7 +148,8 @@ export function unpackBrokerAttempt(cookie?: string): Attempt | undefined {
+   if (!timingSafeEqual(Buffer.from(sign(data)), Buffer.from(signature))) return;
+   try {
+     const value = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+-    if (BROKER_ID.test(value.id) && callbackPaths.has(value.path) && typeof value.state === "string") return value;
++    if (BROKER_ID.test(value.id) && callbackPaths.has(value.path) && typeof value.state === "string" &&
++        (value.actor === undefined || typeof value.actor === "string")) return value;
+   } catch {
+     return;
+   }
+diff --git a/apps/web/utils/gmail/client.ts b/apps/web/utils/gmail/client.ts
+index 6706c67..43b83d7 100644
+--- a/apps/web/utils/gmail/client.ts
++++ b/apps/web/utils/gmail/client.ts
+@@ -7,7 +7,7 @@ import { SCOPES } from "@/utils/gmail/scopes";
+ import { SafeError } from "@/utils/error";
+ import { classifyEmailAccountProviderIssue } from "@/utils/email/provider-health";
+ import { env } from "@/env";
+-import { brokerOrigin } from "@/utils/gmail/broker-oauth";
++import { brokerOrigin, usesWorkosGmailPipes } from "@/utils/gmail/broker-oauth";
+ import {
+   getGoogleGmailApiRootUrl,
+   getGoogleOauthClientOptions,
+@@ -84,7 +84,9 @@ export const getGmailClientWithRefresh = async ({
+   const g = gmail({ version: "v1", auth, rootUrl: getGoogleGmailApiRootUrl() });
+ 
+   const expiryDate = expiresAt ? expiresAt : null;
+-  if (expiryDate && expiryDate > Date.now() + TOKEN_REFRESH_BUFFER_MS) {
++  // Pipes can return the same token until it expires; do not vend it early on every sync.
++  const refreshBuffer = usesWorkosGmailPipes() ? 0 : TOKEN_REFRESH_BUFFER_MS;
++  if (expiryDate && expiryDate > Date.now() + refreshBuffer) {
+     return g;
+   }
+ 
+diff --git a/apps/web/utils/gmail/pipes-proof.ts b/apps/web/utils/gmail/pipes-proof.ts
+new file mode 100644
+index 0000000..414bf6b
+--- /dev/null
++++ b/apps/web/utils/gmail/pipes-proof.ts
+@@ -0,0 +1,23 @@
++import { createHash } from "node:crypto";
++import { decodeJwt } from "jose";
++import { decryptToken, encryptToken } from "@/utils/encryption";
++import { redis } from "@/utils/redis";
++
++function proofKey(sessionToken: string) {
++  return `workos:gmail-proof:${createHash("sha256").update(sessionToken).digest("hex")}`;
++}
++
++export async function savePipesProof(sessionToken: string, accessToken: string) {
++  const { exp } = decodeJwt(accessToken);
++  const ttl = Math.min(3600, Math.floor((exp ?? 0) - Date.now() / 1000));
++  if (!Number.isInteger(ttl) || ttl <= 0) return;
++  const encrypted = encryptToken(accessToken);
++  if (encrypted) await redis.set(proofKey(sessionToken), encrypted, { ex: ttl });
++}
++
++export async function loadPipesProof(sessionToken: string) {
++  const encrypted = await redis.get<string>(proofKey(sessionToken));
++  if (typeof encrypted === "string" && /^v\d+:/.test(encrypted)) {
++    return decryptToken(encrypted);
++  }
++}
+diff --git a/apps/web/utils/oauth/login-providers.ts b/apps/web/utils/oauth/login-providers.ts
+index 79e8f5b..e88d0f9 100644
+--- a/apps/web/utils/oauth/login-providers.ts
++++ b/apps/web/utils/oauth/login-providers.ts
+@@ -1,4 +1,5 @@
+ import { env } from "@/env";
++import { usesWorkosGmailPipes } from "@/utils/gmail/broker-oauth";
+ import {
+   hasAppleOauthConfig,
+   hasGoogleOauthConfig,
+@@ -24,7 +25,7 @@ export function getEnabledLoginProviders(
+ 
+   const enabled = new Set<LoginProvider>();
+ 
+-  if (hasGoogleConfig) {
++  if (hasGoogleConfig && !usesWorkosGmailPipes()) {
+     enabled.add("google");
+   }
+   if (hasMicrosoftConfig) {
+diff --git a/turbo.json b/turbo.json
+index 166500a..f0fe731 100644
+--- a/turbo.json
++++ b/turbo.json
+@@ -21,6 +21,7 @@
+         "AUTH_ALLOWED_EMAIL_DOMAINS",
+         "INBOX_WORKOS_ISSUER",
+         "INBOX_WORKOS_CLIENT_ID",
++        "INBOX_WORKOS_PIPES_ORIGIN",
+ 
+         "GOOGLE_CLIENT_ID",
+         "GOOGLE_CLIENT_SECRET",
+@@ -332,6 +333,7 @@
+         "AUTH_ALLOWED_EMAIL_DOMAINS",
+         "INBOX_WORKOS_ISSUER",
+         "INBOX_WORKOS_CLIENT_ID",
++        "INBOX_WORKOS_PIPES_ORIGIN",
+         "MCP_SERVER_ENABLED",
+         "MCP_MAILBOX_TOOLS_ENABLED",
+         "AI_SENDER_PATTERN_LEARNING_ENABLED",
