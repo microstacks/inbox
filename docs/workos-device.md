@@ -27,8 +27,11 @@ and [Connect device authorization](https://workos.com/docs/authkit/cli-auth#conn
 ## Publish the Inbox stack
 
 Build the patched Inbox image using `prepare_desktop.py publish-image`.
-For an Apple Silicon test build, use `--platform linux/arm64`. Generate
-the manifest with the published digest and the two public values:
+For an Apple Silicon test build, use `--platform linux/arm64`. Then build
+`startup/Dockerfile` for the same platform with `BASE_IMAGE` set to the
+published patched image digest. This preserves the existing startup
+optimization. Generate the manifest with the final digest and the two
+public values:
 
 ```sh
 python3 prepare_desktop.py configure \
@@ -42,8 +45,11 @@ python3 prepare_desktop.py configure \
 These public values are for StackHub Staging. For production, use the
 production AuthKit origin and the Inbox Zero Connect client registered there.
 
-Review and publish that manifest as `.block` in the Inbox stack. Users
-keep the same deploy command:
+Review and publish that manifest as `.block` in the Inbox stack. For an
+ARM64-only preview, publish to a separate branch and pass its full commit
+SHA with `?ref=<commit>`; leave the multi-platform default pin unchanged.
+For a multi-platform release on the default branch, users keep the same
+deploy command:
 
 ```sh
 stack deploy github.com/microstacks/inbox inbox.microstacks.local
