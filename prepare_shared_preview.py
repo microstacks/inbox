@@ -81,7 +81,7 @@ def main():
     auth = service(load(options.auth_repo / ".block"), "stack-auth", 18191)
     if options.auth_image:
         use_image(auth, options.auth_image, ["node"], ["/app/main.mjs"], "STACK_AUTH_BUNDLE")
-    update_env(auth, STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=options.issuer,
+    update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=options.issuer,
                STACK_AUTH_WORKOS_CLIENT_ID=options.client_id, STACK_AUTH_AFTER_LOGOUT="/stackhub/logout",
                STACK_AUTH_ROUTER_KEY="secret://127.0.0.1:7373/internal-api-key")
     write(directory / "stack-auth" / ".block", auth)

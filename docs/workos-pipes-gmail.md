@@ -117,6 +117,12 @@ shared session through Inbox's private backchannel. Inbox creates or reuses
 its own session based on the verified WorkOS subject, not an email match.
 The Gmail permission proof stays on the private backchannel.
 
+In the Inbox public WorkOS Connect application's settings, register
+`https://inbox.microstacks.local/login` as a redirect URI and enable the
+desired sign-in methods in AuthKit. The shared preview uses hosted browser
+sign-in with PKCE instead of showing a device code. End users do not need to
+register their own client.
+
 Run the route smoke test without changing a deployed stack:
 
 ```sh

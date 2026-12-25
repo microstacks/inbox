@@ -15,9 +15,9 @@ mock='
 				redir * /login 303
 			}
 		}
-		respond /api/stack/shared/login SHARED_LOGIN
+		respond /api/stack/shared/login "SHARED_LOGIN{http.request.uri.query}"
 		respond /api/stack/shared/logout SHARED_LOGOUT
-		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
+		respond /api/stack/shared/google GMAIL_CONSENT
 		respond /api/auth/workos/gateway SESSION_BRIDGE
 		respond /stackhub/logout APP_LOGOUT
 		respond /api/auth/sign-out APP_LOGOUT
@@ -47,11 +47,12 @@ $mock" caddy:2 -ec '
 	check GET / "" "Location: /login"
 	check GET /login "" SHARED_LOGIN
 	check POST /login "" SHARED_LOGIN
+	check GET "/login?code=fixture&state=fixture" "" "SHARED_LOGINcode=fixture&state=fixture"
 	check GET / gateway=valid "Location: /api/auth/workos/gateway"
 	check GET /api/auth/workos/gateway gateway=valid SESSION_BRIDGE
 	check GET / "gateway=valid; inbox=valid" INBOX
 	check GET /google "" "Location: /login"
-	check GET /google "gateway=valid; inbox=valid" "Location: /api/google/linking/auth-url?via=stack"
+	check GET /google "gateway=valid; inbox=valid" GMAIL_CONSENT
 	check POST /google/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check GET /session "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check POST /logout gateway=valid SHARED_LOGOUT

@@ -94,3 +94,36 @@ test("browser routes carry cookies and redirects but do not forward the private 
   }
   assert.equal(expected.length, 0);
 });
+
+test("only login initiates the configured hosted sign-in and receives the callback query", async t => {
+  const previous = process.env.INBOX_WORKOS_ISSUER;
+  process.env.INBOX_WORKOS_ISSUER = issuer;
+  t.after(() => {
+    if (previous === undefined) delete process.env.INBOX_WORKOS_ISSUER;
+    else process.env.INBOX_WORKOS_ISSUER = previous;
+  });
+  const authorize = issuer + "/oauth2/authorize?state=fixture";
+  const callback = "?code=fixture&state=fixture&iss=" + encodeURIComponent(issuer);
+  let destination = authorize;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.endsWith(callback)) {
+      assert.equal(url, "http://127.0.0.1:18191/login" + callback);
+      assert.equal(options.headers.get("cookie"), "__Host-stackhub_attempt=" + "b".repeat(43));
+      return new Response(null, { status: 303, headers: { Location: "/" } });
+    }
+    return new Response(null, { status: 303, headers: { Location: destination } });
+  });
+  const submit = async path => proxyStackhubBrowser(new Request(baseURL + path, {
+    method: "POST", body: new URLSearchParams({ action: "start" }),
+  }), path);
+  assert.equal((await submit("/login")).headers.get("location"), authorize);
+  assert.equal((await submit("/logout")).status, 502);
+  for (const rejected of ["https://other.test/oauth2/authorize", issuer + "/other", "//other.test/oauth2/authorize"]) {
+    destination = rejected;
+    assert.equal((await submit("/login")).status, 502);
+  }
+  const result = await proxyStackhubBrowser(new Request(baseURL + "/login" + callback, {
+    headers: { cookie: "__Host-stackhub_attempt=" + "b".repeat(43) },
+  }), "/login");
+  assert.equal(result.headers.get("location"), "/");
+});

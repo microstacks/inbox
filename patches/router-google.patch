@@ -55,11 +55,28 @@ index 9e210c1..bfa54e9 100644
                    Other sign-in options
 diff --git a/apps/web/app/(landing)/stackhub/logout/page.tsx b/apps/web/app/(landing)/stackhub/logout/page.tsx
 new file mode 100644
-index 0000000..1b4b8c9
+index 0000000..6d271ee
 --- /dev/null
 +++ b/apps/web/app/(landing)/stackhub/logout/page.tsx
-@@ -0,0 +1 @@
-+export { default } from "@/app/(landing)/logout/page";
+@@ -0,0 +1,18 @@
++"use client";
++
++import { useEffect } from "react";
++import { ClientBasicLayout } from "@/components/layouts/ClientBasicLayout";
++import { Loading } from "@/components/Loading";
++import { logOut } from "@/utils/user";
++
++export default function StackHubLogoutPage() {
++  useEffect(() => {
++    void logOut("/");
++  }, []);
++
++  return (
++    <ClientBasicLayout>
++      <Loading />
++    </ClientBasicLayout>
++  );
++}
 diff --git a/apps/web/app/api/google/linking/auth-url/route.ts b/apps/web/app/api/google/linking/auth-url/route.ts
 index e6a153d..e30c2c0 100644
 --- a/apps/web/app/api/google/linking/auth-url/route.ts
@@ -363,10 +380,10 @@ index 0000000..017263e
 +}
 diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
 new file mode 100644
-index 0000000..367c2af
+index 0000000..7f88b15
 --- /dev/null
 +++ b/apps/web/utils/auth/shared-stackhub.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,97 @@
 +import { z } from "zod";
 +
 +const authOrigin = "http://127.0.0.1:18191";
@@ -437,7 +454,9 @@ index 0000000..367c2af
 +    }
 +    body = Buffer.concat(parts);
 +  }
-+  const upstream = await fetch(origin + path, {
++  const search = method === "GET" && path === "/login" ? new URL(request.url).search : "";
++  if (search.length > 8192) return new Response(null, { status: 400 });
++  const upstream = await fetch(origin + path + search, {
 +    method, headers, body, redirect: "manual", cache: "no-store",
 +    signal: AbortSignal.timeout(12000),
 +  });
@@ -448,7 +467,15 @@ index 0000000..367c2af
 +  }
 +  const location = upstream.headers.get("location");
 +  if (location) {
-+    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) return new Response(null, { status: 502 });
++    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) {
++      const target = URL.parse(location);
++      const issuer = URL.parse(process.env.INBOX_WORKOS_ISSUER || "");
++      if (method !== "POST" || path !== "/login" || !target || !issuer ||
++          target.protocol !== "https:" || target.origin !== issuer.origin ||
++          target.pathname !== "/oauth2/authorize" || target.username || target.password || target.hash) {
++        return new Response(null, { status: 502 });
++      }
++    }
 +    response.set("Location", location);
 +  }
 +  if (path !== "/google") for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);
