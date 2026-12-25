@@ -15,9 +15,14 @@ mock='
 				redir * /login 303
 			}
 		}
-		respond /api/stack/shared/login "SHARED_LOGIN{http.request.uri.query}"
+		@login_callback {
+			path /api/stack/shared/login
+			query code=*
+		}
+		respond @login_callback "SHARED_LOGIN{http.request.uri.query}"
+		redir /api/stack/shared/login https://fixture.authkit.app/oauth2/authorize 303
 		respond /api/stack/shared/logout SHARED_LOGOUT
-		respond /api/stack/shared/google GMAIL_CONSENT
+		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
 		respond /stackhub/logout APP_LOGOUT
 		respond /api/auth/sign-out APP_LOGOUT
@@ -45,14 +50,13 @@ $mock" caddy:2 -ec '
 			{ printf "%s\n" "$response"; cat /tmp/caddy.log; exit 1; }
 	}
 	check GET / "" "Location: /login"
-	check GET /login "" SHARED_LOGIN
-	check POST /login "" SHARED_LOGIN
+	check GET /login "" "Location: https://fixture.authkit.app/oauth2/authorize"
 	check GET "/login?code=fixture&state=fixture" "" "SHARED_LOGINcode=fixture&state=fixture"
 	check GET / gateway=valid "Location: /api/auth/workos/gateway"
 	check GET /api/auth/workos/gateway gateway=valid SESSION_BRIDGE
 	check GET / "gateway=valid; inbox=valid" INBOX
 	check GET /google "" "Location: /login"
-	check GET /google "gateway=valid; inbox=valid" GMAIL_CONSENT
+	check GET /google "gateway=valid; inbox=valid" "Location: /api/google/linking/auth-url?via=stack"
 	check POST /google/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check GET /session "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check POST /logout gateway=valid SHARED_LOGOUT

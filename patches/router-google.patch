@@ -77,6 +77,31 @@ index 0000000..6d271ee
 +    </ClientBasicLayout>
 +  );
 +}
+diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
+index dd86da2..453b69f 100644
+--- a/apps/web/app/api/google/broker/authorize/route.ts
++++ b/apps/web/app/api/google/broker/authorize/route.ts
+@@ -113,15 +113,16 @@ export async function GET(req: NextRequest) {
+     const nonce = randomBytes(18).toString("base64url");
+     if (direct) {
+       if (!binding || typeof handoff !== "string" || !BROKER_ID.test(handoff)) throw new Error("Invalid Gmail handoff");
+-      const page = new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Connecting Gmail</title>
+-<form method="post" action="${link}"><input type="hidden" name="handoff" value="${handoff}">
+-<noscript><button type="submit">Continue to Google</button></noscript></form>
++      const page = new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connecting Gmail</title>
++<style nonce="${nonce}">body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box;background:#f4f6f5;color:#182320;font:16px/1.5 system-ui,sans-serif}main{width:min(100%,420px);padding:24px;box-sizing:border-box;border:1px solid #d7e0dc;border-radius:8px;background:#fff}h1{font-size:24px;margin:0}</style>
++<main><h1 role="status">Connecting Gmail</h1><noscript>JavaScript is required to connect Gmail.</noscript></main>
++<form hidden method="post" action="${link}"><input type="hidden" name="handoff" value="${handoff}"></form>
+ <script nonce="${nonce}">document.forms[0].submit()</script></html>`, {
+         headers: {
+           ...noStore,
+           "Referrer-Policy": "origin",
+           "Content-Type": "text/html; charset=utf-8",
+-          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
++          "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`,
+           "X-Content-Type-Options": "nosniff",
+         },
+       });
 diff --git a/apps/web/app/api/google/linking/auth-url/route.ts b/apps/web/app/api/google/linking/auth-url/route.ts
 index e6a153d..e30c2c0 100644
 --- a/apps/web/app/api/google/linking/auth-url/route.ts
@@ -231,10 +256,10 @@ index 0000000..0b7e659
 +}
 diff --git a/apps/web/app/api/stack/shared/[entry]/route.ts b/apps/web/app/api/stack/shared/[entry]/route.ts
 new file mode 100644
-index 0000000..b30d073
+index 0000000..23919ca
 --- /dev/null
 +++ b/apps/web/app/api/stack/shared/[entry]/route.ts
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,40 @@
 +import { NextRequest, NextResponse } from "next/server";
 +import { auth } from "@/utils/auth";
 +import prisma from "@/utils/prisma";
@@ -271,7 +296,8 @@ index 0000000..b30d073
 +export async function POST(req: NextRequest, context: Context) {
 +  if (!sharedStackhubEnabled()) return new NextResponse(null, { status: 404 });
 +  const { entry } = await context.params;
-+  if (entry !== "login" && entry !== "logout") return new NextResponse(null, { status: 404 });
++  if (entry === "login") return new NextResponse(null, { status: 405, headers: { Allow: "GET" } });
++  if (entry !== "logout") return new NextResponse(null, { status: 404 });
 +  return proxyStackhubBrowser(req, `/${entry}`);
 +}
 diff --git a/apps/web/components/NavUser.tsx b/apps/web/components/NavUser.tsx
@@ -380,7 +406,7 @@ index 0000000..017263e
 +}
 diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
 new file mode 100644
-index 0000000..7f88b15
+index 0000000..3344f37
 --- /dev/null
 +++ b/apps/web/utils/auth/shared-stackhub.ts
 @@ -0,0 +1,97 @@
@@ -403,7 +429,7 @@ index 0000000..7f88b15
 +
 +function authCookies(headers: Headers) {
 +  return (headers.get("cookie") || "").split(";").map(value => value.trim())
-+    .filter(value => /^(?:__Host-)?stackhub_(?:session|attempt)=[A-Za-z0-9_-]{43}$/.test(value))
++    .filter(value => /^(?:__Host-)?stackhub_(?:session|attempt|signed_out)=[A-Za-z0-9_-]{43}$/.test(value))
 +    .join("; ");
 +}
 +
@@ -433,7 +459,7 @@ index 0000000..7f88b15
 +  if (requestOrigin) headers.set("Origin", requestOrigin);
 +  if (contentType) headers.set("Content-Type", contentType);
 +  const method = request.method;
-+  if (method !== "GET" && (method !== "POST" || path === "/google")) {
++  if (method !== "GET" && (method !== "POST" || path !== "/logout")) {
 +    return new Response(null, { status: 405 });
 +  }
 +  let body;
@@ -470,7 +496,7 @@ index 0000000..7f88b15
 +    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) {
 +      const target = URL.parse(location);
 +      const issuer = URL.parse(process.env.INBOX_WORKOS_ISSUER || "");
-+      if (method !== "POST" || path !== "/login" || !target || !issuer ||
++      if (method !== "GET" || path !== "/login" || !target || !issuer ||
 +          target.protocol !== "https:" || target.origin !== issuer.origin ||
 +          target.pathname !== "/oauth2/authorize" || target.username || target.password || target.hash) {
 +        return new Response(null, { status: 502 });

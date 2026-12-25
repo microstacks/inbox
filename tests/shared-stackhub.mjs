@@ -104,6 +104,8 @@ test("only login initiates the configured hosted sign-in and receives the callba
   });
   const authorize = issuer + "/oauth2/authorize?state=fixture";
   const callback = "?code=fixture&state=fixture&iss=" + encodeURIComponent(issuer);
+  const signedOut = "__Host-stackhub_signed_out=" + "c".repeat(43);
+  const resume = "?signin=" + "c".repeat(43);
   let destination = authorize;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url.endsWith(callback)) {
@@ -111,16 +113,20 @@ test("only login initiates the configured hosted sign-in and receives the callba
       assert.equal(options.headers.get("cookie"), "__Host-stackhub_attempt=" + "b".repeat(43));
       return new Response(null, { status: 303, headers: { Location: "/" } });
     }
+    if (url.endsWith(resume)) assert.equal(options.headers.get("cookie"), signedOut);
     return new Response(null, { status: 303, headers: { Location: destination } });
   });
-  const submit = async path => proxyStackhubBrowser(new Request(baseURL + path, {
-    method: "POST", body: new URLSearchParams({ action: "start" }),
-  }), path);
-  assert.equal((await submit("/login")).headers.get("location"), authorize);
-  assert.equal((await submit("/logout")).status, 502);
+  const visit = async path => proxyStackhubBrowser(new Request(baseURL + path), path);
+  assert.equal((await visit("/login")).headers.get("location"), authorize);
+  assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login" + resume, {
+    headers: { cookie: signedOut },
+  }), "/login")).headers.get("location"), authorize);
+  assert.equal((await visit("/logout")).status, 502);
+  assert.equal((await visit("/google")).status, 502);
+  assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login", { method: "POST" }), "/login")).status, 405);
   for (const rejected of ["https://other.test/oauth2/authorize", issuer + "/other", "//other.test/oauth2/authorize"]) {
     destination = rejected;
-    assert.equal((await submit("/login")).status, 502);
+    assert.equal((await visit("/login")).status, 502);
   }
   const result = await proxyStackhubBrowser(new Request(baseURL + "/login" + callback, {
     headers: { cookie: "__Host-stackhub_attempt=" + "b".repeat(43) },
