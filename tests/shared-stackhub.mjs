@@ -23,7 +23,7 @@ const { stackHubLandingHref } = await import("@/utils/auth/stackhub-landing");
 const baseURL = "https://inbox.microstacks.local";
 const issuer = "https://fixture.authkit.app";
 
-test("only the homepage StackHub CTA uses the local sign-in endpoint", () => {
+test("links use local sign-in only when they explicitly target StackHub", () => {
   assert.equal(stackHubLandingHref("/_stack/auth/start"), "/_stack/auth/start");
   assert.equal(stackHubLandingHref("/login"), "https://www.getinboxzero.com/login");
   assert.equal(

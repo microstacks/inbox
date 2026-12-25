@@ -10,17 +10,20 @@ index e241753..dda893e 100644
  import { Outlook } from "@/components/new-landing/icons/Outlook";
  import {
 diff --git a/apps/web/app/(landing)/home/HomePage.tsx b/apps/web/app/(landing)/home/HomePage.tsx
-index 50cbc91..741322d 100644
+index 50cbc91..e38ebf5 100644
 --- a/apps/web/app/(landing)/home/HomePage.tsx
 +++ b/apps/web/app/(landing)/home/HomePage.tsx
-@@ -20,11 +20,22 @@ import { FAQs } from "@/app/(landing)/home/FAQs";
+@@ -20,11 +20,25 @@ import { FAQs } from "@/app/(landing)/home/FAQs";
  import { FinalCTA } from "@/app/(landing)/home/FinalCTA";
  import { WordReveal } from "@/components/new-landing/common/WordReveal";
  import { SectionLink } from "@/components/new-landing/common/SectionLink";
 +import { AlertBasic } from "@/components/Alert";
 +import { CallToAction } from "@/components/new-landing/CallToAction";
  import { env } from "@/env";
-+import { STACKHUB_LOGIN_START } from "@/utils/auth/stackhub-landing";
++import {
++  STACKHUB_LOGIN_LABEL,
++  STACKHUB_LOGIN_START,
++} from "@/utils/auth/stackhub-landing";
  import { BRAND_NAME } from "@/utils/branding";
  
 -export function HomePage({ locale }: { locale: Locale }) {
@@ -38,7 +41,7 @@ index 50cbc91..741322d 100644
      return (
        <BasicLayout locale={locale}>
          <Hero
-@@ -41,7 +52,16 @@ export function HomePage({ locale }: { locale: Locale }) {
+@@ -41,7 +55,16 @@ export function HomePage({ locale }: { locale: Locale }) {
    }
  
    return (
@@ -56,7 +59,7 @@ index 50cbc91..741322d 100644
        <Hero
          badge={
            <SectionLink sectionId={EMAIL_CLIENT_SECTION_ID}>
-@@ -49,6 +69,15 @@ export function HomePage({ locale }: { locale: Locale }) {
+@@ -49,6 +72,15 @@ export function HomePage({ locale }: { locale: Locale }) {
            </SectionLink>
          }
          title={<HeroTitle />}
@@ -64,7 +67,7 @@ index 50cbc91..741322d 100644
 +          stackHubLogin ? (
 +            <CallToAction
 +              href={STACKHUB_LOGIN_START}
-+              text="Login via StackHub"
++              text={STACKHUB_LOGIN_LABEL}
 +              className="flex-wrap"
 +            />
 +          ) : undefined
@@ -399,10 +402,10 @@ index d45b971..1393991 100644
      const selfHostedFooter = {
        resources: [
 diff --git a/apps/web/components/new-landing/sections/Header.tsx b/apps/web/components/new-landing/sections/Header.tsx
-index d49ae55..a9e2dfd 100644
+index d49ae55..2bd8426 100644
 --- a/apps/web/components/new-landing/sections/Header.tsx
 +++ b/apps/web/components/new-landing/sections/Header.tsx
-@@ -1,12 +1,12 @@
+@@ -1,13 +1,20 @@
  "use client";
  
 -import Link from "next/link";
@@ -412,32 +415,67 @@ index d49ae55..a9e2dfd 100644
  import { Logo } from "@/components/new-landing/common/Logo";
  import { Button } from "@/components/new-landing/common/Button";
  import { HeaderLinks } from "@/components/new-landing/HeaderLinks";
-+import { LandingLink } from "@/components/new-landing/LandingLink";
++import {
++  LandingLink,
++  useStackHubLoginLanding,
++} from "@/components/new-landing/LandingLink";
  import { landingPageAnalytics } from "@/hooks/useAnalytics";
++import {
++  STACKHUB_LOGIN_LABEL,
++  STACKHUB_LOGIN_START,
++} from "@/utils/auth/stackhub-landing";
  
  interface HeaderProps {
-@@ -33,23 +33,23 @@ export function Header({ className }: HeaderProps) {
+   className: string;
+@@ -15,6 +22,7 @@ interface HeaderProps {
+ 
+ export function Header({ className }: HeaderProps) {
+   const posthog = usePostHog();
++  const stackHubLogin = useStackHubLoginLanding();
+ 
+   return (
+     <header
+@@ -31,25 +39,31 @@ export function Header({ className }: HeaderProps) {
+       </div>
+       <HeaderLinks />
        <div className="flex items-center gap-3">
-         <div className="hidden md:block">
-           <Button variant="secondary" asChild>
+-        <div className="hidden md:block">
+-          <Button variant="secondary" asChild>
 -            <Link
-+            <LandingLink
-               href="/login"
-               onClick={() => landingPageAnalytics.logInClicked(posthog)}
-             >
-               <Trans>Log in</Trans>
+-              href="/login"
+-              onClick={() => landingPageAnalytics.logInClicked(posthog)}
+-            >
+-              <Trans>Log in</Trans>
 -            </Link>
-+            </LandingLink>
-           </Button>
-         </div>
+-          </Button>
+-        </div>
++        {!stackHubLogin ? (
++          <div className="hidden md:block">
++            <Button variant="secondary" asChild>
++              <LandingLink
++                href="/login"
++                onClick={() => landingPageAnalytics.logInClicked(posthog)}
++              >
++                <Trans>Log in</Trans>
++              </LandingLink>
++            </Button>
++          </div>
++        ) : null}
          <Button asChild>
 -          <Link
+-            href="/login"
+-            onClick={() => landingPageAnalytics.getStartedClicked(posthog)}
 +          <LandingLink
-             href="/login"
-             onClick={() => landingPageAnalytics.getStartedClicked(posthog)}
++            href={stackHubLogin ? STACKHUB_LOGIN_START : "/login"}
++            onClick={() =>
++              stackHubLogin
++                ? landingPageAnalytics.logInClicked(posthog)
++                : landingPageAnalytics.getStartedClicked(posthog)
++            }
            >
              <span className="relative z-10">
-               <Trans>Get started free</Trans>
+-              <Trans>Get started free</Trans>
++              {stackHubLogin ? STACKHUB_LOGIN_LABEL : <Trans>Get started free</Trans>}
              </span>
 -          </Link>
 +          </LandingLink>
@@ -538,11 +576,12 @@ index bc3d572..008e6ea 100644
    SectionContent,
 diff --git a/apps/web/utils/auth/stackhub-landing.ts b/apps/web/utils/auth/stackhub-landing.ts
 new file mode 100644
-index 0000000..97dee3e
+index 0000000..7cc6729
 --- /dev/null
 +++ b/apps/web/utils/auth/stackhub-landing.ts
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,10 @@
 +export const STACKHUB_LOGIN_START = "/_stack/auth/start";
++export const STACKHUB_LOGIN_LABEL = "Login via StackHub";
 +
 +export function stackHubLandingHref(href: string): string {
 +  if (href === STACKHUB_LOGIN_START) return href;
