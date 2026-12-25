@@ -74,7 +74,8 @@ def main():
                            workos_issuer, options.client_id, pipes=True, router_google=True,
                            gmail_token_url="http://127.0.0.1:18190/google/token")
     sign_in_origin = origin(options.sign_in_origin, ("https",))
-    update_env(root, INBOX_SHARED_STACKHUB="1", INBOX_STACKHUB_SIGN_IN_ORIGIN=sign_in_origin)
+    update_env(root, INBOX_SHARED_STACKHUB="1")
+    root["env"] = [item for item in root["env"] if item["key"] != "INBOX_STACKHUB_SIGN_IN_ORIGIN"]
     for item in root["env"]:
         if item["key"] == "com.microstacks.require.endpoint":
             endpoints = [*item["value"].split(","), "127.0.0.1:18190", "127.0.0.1:18191"]

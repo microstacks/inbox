@@ -20,7 +20,7 @@ mock='
 			query ticket=*
 		}
 		respond @login_callback "SHARED_LOGIN{http.request.uri.query}"
-		redir /api/stack/shared/login https://stackhub.fixture.test/api/inbox/sign-in/start 303
+		respond /api/stack/shared/login STACK_SIGN_IN_FORM
 		respond /api/stack/shared/logout SHARED_LOGOUT
 		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
@@ -50,7 +50,7 @@ $mock" caddy:2 -ec '
 			{ printf "%s\n" "$response"; cat /tmp/caddy.log; exit 1; }
 	}
 	check GET / "" "Location: /login"
-	check GET /login "" "Location: https://stackhub.fixture.test/api/inbox/sign-in/start"
+	check GET /login "" STACK_SIGN_IN_FORM
 	check GET "/login?ticket=fixture&state=fixture" "" "SHARED_LOGINticket=fixture&state=fixture"
 	check GET / gateway=valid "Location: /api/auth/workos/gateway"
 	check GET /api/auth/workos/gateway gateway=valid SESSION_BRIDGE

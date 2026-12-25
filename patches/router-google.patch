@@ -406,10 +406,10 @@ index 0000000..017263e
 +}
 diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
 new file mode 100644
-index 0000000..5365bad
+index 0000000..aa65311
 --- /dev/null
 +++ b/apps/web/utils/auth/shared-stackhub.ts
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,89 @@
 +import { z } from "zod";
 +
 +const authOrigin = "http://127.0.0.1:18191";
@@ -493,15 +493,7 @@ index 0000000..5365bad
 +  }
 +  const location = upstream.headers.get("location");
 +  if (location) {
-+    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) {
-+      const target = URL.parse(location);
-+      const broker = URL.parse(process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN || "");
-+      if (method !== "GET" || path !== "/login" || !target || !broker ||
-+          target.protocol !== "https:" || target.origin !== broker.origin ||
-+          target.pathname !== "/api/inbox/sign-in/start" || target.username || target.password || target.hash) {
-+        return new Response(null, { status: 502 });
-+      }
-+    }
++    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) return new Response(null, { status: 502 });
 +    response.set("Location", location);
 +  }
 +  if (path !== "/google") for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);

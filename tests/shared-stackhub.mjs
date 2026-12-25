@@ -95,19 +95,13 @@ test("browser routes carry cookies and redirects but do not forward the private 
   assert.equal(expected.length, 0);
 });
 
-test("only login initiates the configured hosted sign-in and receives the callback query", async t => {
+test("login forwards the browser form and callback without permitting external redirects", async t => {
   const broker = "https://stackhub.fixture.test";
-  const previous = process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN;
-  process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN = broker;
-  t.after(() => {
-    if (previous === undefined) delete process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN;
-    else process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN = previous;
-  });
-  const authorize = broker + "/api/inbox/sign-in/start?attempt=fixture";
+  const form = `<form method="post" action="${broker}/api/auth/workos/local/start"></form>`;
   const callback = "?ticket=fixture&state=fixture";
   const signedOut = "__Host-stackhub_signed_out=" + "c".repeat(43);
   const resume = "?signin=" + "c".repeat(43);
-  let destination = authorize;
+  let destination;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url.endsWith(callback)) {
       assert.equal(url, "http://127.0.0.1:18191/login" + callback);
@@ -115,19 +109,23 @@ test("only login initiates the configured hosted sign-in and receives the callba
       return new Response(null, { status: 303, headers: { Location: "/" } });
     }
     if (url.endsWith(resume)) assert.equal(options.headers.get("cookie"), signedOut);
-    return new Response(null, { status: 303, headers: { Location: destination } });
+    if (destination) return new Response(null, { status: 303, headers: { Location: destination } });
+    assert.match(url, /^http:\/\/127\.0\.0\.1:18191\/login(?:\?|$)/);
+    return new Response(form, { headers: { "Content-Type": "text/html", "Referrer-Policy": "origin" } });
   });
   const visit = async path => proxyStackhubBrowser(new Request(baseURL + path), path);
-  assert.equal((await visit("/login")).headers.get("location"), authorize);
-  assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login" + resume, {
+  const start = await visit("/login");
+  assert.equal(start.headers.get("referrer-policy"), "origin");
+  assert.equal(await start.text(), form);
+  assert.equal(await (await proxyStackhubBrowser(new Request(baseURL + "/login" + resume, {
     headers: { cookie: signedOut },
-  }), "/login")).headers.get("location"), authorize);
-  assert.equal((await visit("/logout")).status, 502);
-  assert.equal((await visit("/google")).status, 502);
+  }), "/login")).text(), form);
   assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login", { method: "POST" }), "/login")).status, 405);
-  for (const rejected of [issuer + "/oauth2/authorize", broker + "/other", "//other.test/api/inbox/sign-in/start"]) {
+  for (const rejected of [issuer + "/oauth2/authorize", broker + "/api/auth/workos/local/start", "//other.test/"]) {
     destination = rejected;
     assert.equal((await visit("/login")).status, 502);
+    assert.equal((await visit("/logout")).status, 502);
+    assert.equal((await visit("/google")).status, 502);
   }
   const result = await proxyStackhubBrowser(new Request(baseURL + "/login" + callback, {
     headers: { cookie: "__Host-stackhub_attempt=" + "b".repeat(43) },
