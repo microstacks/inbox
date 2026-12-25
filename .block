@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "819f5f2018386872d81dbb84d05c5410",
+  "hash": "195dc4d7e67bd8366b7f21a3fdff0bc0",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:6f710de26c9bae5c27fb88224783f7aa15fbf90fe4ff289893b7c4a93c5121b7"
+    "name": "microstacks/inbox-zero@sha256:52d69780409f521ea63739b01b7c36ef6b47b65ac62c3af9dd24d94fec4c171c"
   },
   "command": [
     "/bin/sh"
@@ -138,6 +138,10 @@
     },
     {
       "key": "INBOX_SHARED_STACKHUB",
+      "value": "1"
+    },
+    {
+      "key": "NEXT_PUBLIC_INBOX_SHARED_STACKHUB",
       "value": "1"
     }
   ],
