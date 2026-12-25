@@ -3,10 +3,10 @@
   "type": "service",
   "name": "stack-auth",
   "path": "/stack-auth",
-  "hash": "614280e112b6540fa1acc1562f1769b6",
+  "hash": "6b51a9465ddb49527e9cb9e7b6bc8215",
   "rank": 2,
   "image": {
-    "name": "microstacks/stackhub-auth@sha256:f7fed5d405888a48e3e76b39306e12054a5c5c7e2e4bc1cc047fb3dc1c9207d6"
+    "name": "microstacks/stackhub-auth@sha256:4dc327ab42ac873136c90d4a61adb68de1405b0f4e20f667be9e97bbcb2d0d7d"
   },
   "command": [
     "node"
@@ -18,6 +18,10 @@
     {
       "key": "com.microstacks.block.bind",
       "value": "true"
+    },
+    {
+      "key": "STACK_AUTH_APP_NAME",
+      "value": "Inbox"
     },
     {
       "key": "STACK_AUTH_PUBLIC_ORIGIN",
