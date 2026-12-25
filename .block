@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "59cb0fa955d90358b9be24f883c243f7",
+  "hash": "819f5f2018386872d81dbb84d05c5410",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:6718516ebc4e5ef3c208b5b6720dc1262e8445f00071e6e78471822a9bde68b7"
+    "name": "microstacks/inbox-zero@sha256:6f710de26c9bae5c27fb88224783f7aa15fbf90fe4ff289893b7c4a93c5121b7"
   },
   "command": [
     "/bin/sh"
