@@ -21,11 +21,9 @@ mock='
 		}
 		respond @login_callback "SHARED_LOGIN{http.request.uri.query}"
 		respond /api/stack/shared/login STACK_SIGN_IN_FORM
-		respond /api/stack/shared/logout SHARED_LOGOUT
+		redir /api/stack/shared/logout / 303
 		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
-		respond /stackhub/logout APP_LOGOUT
-		respond /api/auth/sign-out APP_LOGOUT
 		respond /connect-mailbox INBOX
 		respond 404
 	}
@@ -59,9 +57,8 @@ $mock" caddy:2 -ec '
 	check GET /google "gateway=valid; inbox=valid" "Location: /api/google/linking/auth-url?via=stack"
 	check POST /google/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check GET /session "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
-	check POST /logout gateway=valid SHARED_LOGOUT
-	check GET /stackhub/logout "" "Location: /"
-	check GET /stackhub/logout "__Host-stackhub_signed_out=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" APP_LOGOUT
+	check POST /logout gateway=valid "Location: /"
+	check GET /logout "" "Location: /"
 ')
 trap 'docker rm -f "$cid" >/dev/null' EXIT
 docker start "$cid" >/dev/null

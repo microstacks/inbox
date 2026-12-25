@@ -74,7 +74,7 @@ def main():
                            workos_issuer, options.client_id, pipes=True, router_google=True,
                            gmail_token_url="http://127.0.0.1:18190/google/token")
     sign_in_origin = origin(options.sign_in_origin, ("https",))
-    update_env(root, INBOX_SHARED_STACKHUB="1")
+    update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1")
     root["env"] = [item for item in root["env"] if item["key"] != "INBOX_STACKHUB_SIGN_IN_ORIGIN"]
     for item in root["env"]:
         if item["key"] == "com.microstacks.require.endpoint":
@@ -86,7 +86,7 @@ def main():
     if options.auth_image:
         use_image(auth, options.auth_image, ["node"], ["/app/main.mjs"], "STACK_AUTH_BUNDLE")
     update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=workos_issuer,
-               STACK_AUTH_BROKER_ORIGIN=sign_in_origin, STACK_AUTH_AFTER_LOGOUT="/stackhub/logout",
+               STACK_AUTH_BROKER_ORIGIN=sign_in_origin, STACK_AUTH_AFTER_LOGOUT="/",
                STACK_AUTH_ROUTER_KEY="secret://127.0.0.1:7373/internal-api-key")
     write(directory / "stack-auth" / ".block", auth)
     secret_link = load(ROOT / "postgres" / "secrets" / ".block")

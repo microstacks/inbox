@@ -36,6 +36,7 @@ ROUTER_AUTH = "INBOX_ROUTER_AUTH"
 ROUTER_GOOGLE = "INBOX_ROUTER_GOOGLE"
 TOKEN_URL = "INBOX_GMAIL_TOKEN_URL"
 LEGACY_TOKEN_PROXY = "INBOX_GMAIL_TOKEN_PROXY"
+SHARED_AUTH_FLAGS = ("INBOX_SHARED_STACKHUB", "NEXT_PUBLIC_INBOX_SHARED_STACKHUB")
 
 
 def checkout(directory):
@@ -75,7 +76,7 @@ def configured_manifest(manifest, image, client_id=None):
         entry for entry in manifest["env"]
         if entry["key"] not in (DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN,
                                 WORKOS_ISSUER, WORKOS_CLIENT_ID, ROUTER_AUTH, ROUTER_GOOGLE,
-                                TOKEN_URL, LEGACY_TOKEN_PROXY)
+                                TOKEN_URL, LEGACY_TOKEN_PROXY, *SHARED_AUTH_FLAGS)
     ]
     manifest["env"].extend([
         {"key": DESKTOP_CLIENT_ID, "value": client_id},
@@ -130,7 +131,7 @@ def broker_manifest(manifest, image, broker, public_url, workos_issuer=None, wor
         entry for entry in manifest["env"]
         if entry["key"] not in {DESKTOP_CLIENT_ID, DESKTOP_OAUTH, BROKER_URL, PIPES_ORIGIN,
                                 WORKOS_ISSUER, WORKOS_CLIENT_ID, ROUTER_AUTH, ROUTER_GOOGLE,
-                                TOKEN_URL, LEGACY_TOKEN_PROXY, *settings}
+                                TOKEN_URL, LEGACY_TOKEN_PROXY, *SHARED_AUTH_FLAGS, *settings}
     ] + [{"key": key, "value": value} for key, value in settings.items()]
     return manifest
 

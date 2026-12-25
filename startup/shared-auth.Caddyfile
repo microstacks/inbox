@@ -8,10 +8,6 @@ https://inbox.microstacks.local {
 	@sign_in path /login
 	@sign_out path /logout
 	@gmail path /google
-	@logout_cleanup {
-		path /stackhub/logout
-		header_regexp Cookie (^|;[[:space:]]*)__Host-stackhub_signed_out=[A-Za-z0-9_-]{43}(;|$)
-	}
 	@assets path /_next/static/* /favicon.ico
 	@app_home path /
 
@@ -23,12 +19,6 @@ https://inbox.microstacks.local {
 		handle @sign_out {
 			rewrite * /api/stack/shared/logout
 			reverse_proxy 127.0.0.1:80
-		}
-		handle @logout_cleanup {
-			reverse_proxy 127.0.0.1:80
-		}
-		handle /stackhub/logout {
-			redir * / 303
 		}
 		handle @assets {
 			reverse_proxy 127.0.0.1:80

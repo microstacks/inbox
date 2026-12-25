@@ -53,40 +53,6 @@ index 9e210c1..bfa54e9 100644
                <details>
                  <summary className="cursor-pointer text-center text-sm text-muted-foreground">
                    Other sign-in options
-diff --git a/apps/web/app/(landing)/stackhub/logout/page.tsx b/apps/web/app/(landing)/stackhub/logout/page.tsx
-new file mode 100644
-index 0000000..6d271ee
---- /dev/null
-+++ b/apps/web/app/(landing)/stackhub/logout/page.tsx
-@@ -0,0 +1,28 @@
-+"use client";
-+
-+import { useEffect } from "react";
-+import { ClientBasicLayout } from "@/components/layouts/ClientBasicLayout";
-+import { Loading } from "@/components/Loading";
-+import { clearLocalSessionData } from "@/utils/user";
-+
-+export default function StackHubLogoutPage() {
-+  useEffect(() => {
-+    let finished = false;
-+    const next = () => {
-+      if (!finished) window.location.replace("/");
-+      finished = true;
-+    };
-+    const timeout = window.setTimeout(next, 3000);
-+    void clearLocalSessionData().catch(() => undefined).finally(() => {
-+      window.clearTimeout(timeout);
-+      next();
-+    });
-+    return () => { finished = true; window.clearTimeout(timeout); };
-+  }, []);
-+
-+  return (
-+    <ClientBasicLayout>
-+      <Loading />
-+    </ClientBasicLayout>
-+  );
-+}
 diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
 index dd86da2..453b69f 100644
 --- a/apps/web/app/api/google/broker/authorize/route.ts
@@ -269,7 +235,7 @@ new file mode 100644
 index 0000000..23919ca
 --- /dev/null
 +++ b/apps/web/app/api/stack/shared/[entry]/route.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,49 @@
 +import { NextRequest, NextResponse } from "next/server";
 +import { auth, betterAuthConfig } from "@/utils/auth";
 +import { clearLastEmailAccountCookie } from "@/utils/cookies.server";
@@ -298,7 +264,11 @@ index 0000000..23919ca
 +  if (!sharedStackhubEnabled()) return new NextResponse(null, { status: 404 });
 +  const { entry } = await context.params;
 +  if (entry === "check") return check(req);
-+  if (entry === "login" || entry === "logout" || entry === "google") {
++  if (entry === "logout") {
++    const origin = process.env.NEXT_PUBLIC_BASE_URL || req.nextUrl.origin;
++    return NextResponse.redirect(new URL("/", origin), { status: 303, headers: { "Cache-Control": "no-store" } });
++  }
++  if (entry === "login" || entry === "google") {
 +    return proxyStackhubBrowser(req, `/${entry}`);
 +  }
 +  return new NextResponse(null, { status: 404 });
@@ -319,20 +289,21 @@ diff --git a/apps/web/components/NavUser.tsx b/apps/web/components/NavUser.tsx
 index c168b16..cfc4d1b 100644
 --- a/apps/web/components/NavUser.tsx
 +++ b/apps/web/components/NavUser.tsx
-@@ -26,7 +26,6 @@ import {
- import { Dialog, DialogContent } from "@/components/ui/dialog";
+@@ -28,5 +28,6 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
  import { useAccount } from "@/providers/EmailAccountProvider";
  import { prefixPath } from "@/utils/path";
--import { logOut } from "@/utils/user";
+ import { logOut } from "@/utils/user";
++import { toastError } from "@/components/Toast";
  import { isGoogleProvider } from "@/utils/email/provider-types";
  import { SidebarMenuButton, useSidebar } from "@/components/ui/sidebar";
- import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-@@ -210,7 +209,7 @@ export function NavUser() {
+@@ -210,7 +211,9 @@ export function NavUser() {
            <DropdownMenuItem
              onSelect={() => {
                closeMobileSidebar("left-sidebar");
 -              logOut(window.location.origin);
-+              window.location.assign("/logout");
++              void logOut(window.location.origin).catch(() => {
++                toastError({ description: "Couldn't sign out. Please try again." });
++              });
              }}
            >
              <LogOutIcon className="mr-2 size-4" />
@@ -585,12 +556,15 @@ index 0000000..88aa1ec
 diff --git a/apps/web/utils/user.ts b/apps/web/utils/user.ts
 --- a/apps/web/utils/user.ts
 +++ b/apps/web/utils/user.ts
-@@ -10,13 +10,17 @@ import { wipeLocalMailbox } from "@/utils/mail-engine/wipe-local-mailbox";
+@@ -8,15 +8,44 @@ import { redirectToSafeUrl } from "@/utils/redirect";
+ import { closeActiveMailEngine } from "@/utils/mail-engine/active-client";
+ import { wipeLocalMailbox } from "@/utils/mail-engine/wipe-local-mailbox";
  import { clearLocalReplyDrafts } from "@/utils/mail-engine/reply-drafts";
  import { clearPersistedSwrCache } from "@/utils/swr-persistence";
++import { env } from "@/env";
 
 -export async function logOut(callbackUrl?: string) {
-+export async function clearLocalSessionData() {
++async function clearLocalSessionData() {
    await closeActiveMailEngine();
 -  clearLastEmailAccountAction();
    clearPersistedSwrCache();
@@ -599,9 +573,103 @@ diff --git a/apps/web/utils/user.ts b/apps/web/utils/user.ts
    await wipeLocalMailbox();
 +}
 +
++async function signOutWithStackHub() {
++  const response = await fetch("/logout", {
++    method: "POST",
++    body: new URLSearchParams({ action: "logout" }),
++    redirect: "manual",
++    signal: AbortSignal.timeout(15000),
++  });
++  if (response.type !== "opaqueredirect") throw new Error("Inbox sign-out failed");
++
++  let timer: number | undefined;
++  try {
++    await Promise.race([
++      clearLocalSessionData().catch(() => undefined),
++      new Promise<void>(resolve => { timer = window.setTimeout(resolve, 3000); }),
++    ]);
++  } finally {
++    window.clearTimeout(timer);
++    window.location.replace("/");
++  }
++}
++
 +export async function logOut(callbackUrl?: string) {
++  if (env.NEXT_PUBLIC_INBOX_SHARED_STACKHUB === "1") {
++    return signOutWithStackHub();
++  }
 +  await clearLocalSessionData();
 +  clearLastEmailAccountAction();
 
    await signOut({
      fetchOptions: {
+diff --git a/apps/web/components/PermissionsConsent.tsx b/apps/web/components/PermissionsConsent.tsx
+--- a/apps/web/components/PermissionsConsent.tsx
++++ b/apps/web/components/PermissionsConsent.tsx
+@@ -3,8 +3,7 @@
+ import { Trans, useLingui } from "@lingui/react/macro";
+ import { useState } from "react";
+ import Image from "next/image";
+-import Link from "next/link";
+ import { Button } from "@/components/ui/button";
+ import { PageHeading, TypographyP } from "@/components/Typography";
+ import { useAccount } from "@/providers/EmailAccountProvider";
+ import { toastError } from "@/components/Toast";
+@@ -12,6 +11,7 @@ import { toastError } from "@/components/Toast";
+ import { getAccountLinkingUrl } from "@/utils/account-linking";
+ import { BRAND_NAME } from "@/utils/branding";
+ import { redirectToSafeUrl } from "@/utils/redirect";
++import { logOut } from "@/utils/user";
+
+ export function PermissionsConsent() {
+   const { t } = useLingui();
+@@ -81,7 +81,15 @@ export function PermissionsConsent() {
+       <p className="mt-8 text-center text-muted-foreground">
+         <Trans>
+           Having trouble?{" "}
+-          <Link href="/logout" className="underline hover:text-primary">
++          <button
++            type="button"
++            className="underline hover:text-primary"
++            onClick={() => {
++              void logOut("/login").catch(() => {
++                toastError({ description: t`Couldn't sign out. Please try again.` });
++              });
++            }}
++          >
+             Sign out
+-          </Link>{" "}
++          </button>{" "}
+           and sign back in again.
+diff --git a/docker/Dockerfile.local b/docker/Dockerfile.local
+--- a/docker/Dockerfile.local
++++ b/docker/Dockerfile.local
+@@ -75,6 +75,8 @@ ENV NODE_OPTIONS=--max_old_space_size=3072
+ # Feature flag placeholders
+ ARG NEXT_PUBLIC_BASE_URL="http://NEXT_PUBLIC_BASE_URL_PLACEHOLDER"
+ ENV NEXT_PUBLIC_BASE_URL=${NEXT_PUBLIC_BASE_URL}
++ARG NEXT_PUBLIC_INBOX_SHARED_STACKHUB="NEXT_PUBLIC_INBOX_SHARED_STACKHUB_PLACEHOLDER"
++ENV NEXT_PUBLIC_INBOX_SHARED_STACKHUB=${NEXT_PUBLIC_INBOX_SHARED_STACKHUB}
+ ARG NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS="NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS_PLACEHOLDER"
+ ENV NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS=${NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS}
+ ARG NEXT_PUBLIC_EMAIL_SEND_ENABLED="NEXT_PUBLIC_EMAIL_SEND_ENABLED_PLACEHOLDER"
+diff --git a/apps/web/env.ts b/apps/web/env.ts
+--- a/apps/web/env.ts
++++ b/apps/web/env.ts
+@@ -463,6 +463,7 @@
+     NEXT_PUBLIC_POSTHOG_API_HOST: z.string().optional(),
+     NEXT_PUBLIC_POSTHOG_ONBOARDING_SURVEY_ID: z.string().optional(),
+     NEXT_PUBLIC_BASE_URL: z.string(),
++    NEXT_PUBLIC_INBOX_SHARED_STACKHUB: z.string().optional(),
+     NEXT_PUBLIC_IMAGE_PROXY_BASE_URL: z.string().url().optional(),
+     NEXT_PUBLIC_IMAGE_PROXY_USE_APP_ROUTE: booleanString
+       .optional()
+@@ -579,6 +580,8 @@
+     NEXT_PUBLIC_POSTHOG_ONBOARDING_SURVEY_ID:
+       process.env.NEXT_PUBLIC_POSTHOG_ONBOARDING_SURVEY_ID,
+     NEXT_PUBLIC_BASE_URL: getBaseUrl(),
++    NEXT_PUBLIC_INBOX_SHARED_STACKHUB:
++      process.env.NEXT_PUBLIC_INBOX_SHARED_STACKHUB,
+     NEXT_PUBLIC_IMAGE_PROXY_BASE_URL:
+       process.env.NEXT_PUBLIC_IMAGE_PROXY_BASE_URL,
+     NEXT_PUBLIC_IMAGE_PROXY_USE_APP_ROUTE:

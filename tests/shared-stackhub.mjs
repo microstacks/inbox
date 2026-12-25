@@ -98,7 +98,7 @@ test("logout revokes the Inbox session before browser cleanup and forwards both 
     assert.equal(options.body.toString(), "action=logout");
     const status = allow ? 303 : 403;
     return new Response(null, { status, headers: allow ? {
-      Location: "/stackhub/logout", "Set-Cookie": marker + "; Path=/; Secure; HttpOnly",
+      Location: "/", "Set-Cookie": marker + "; Path=/; Secure; HttpOnly",
     } : {} });
   });
   const logout = () => new Request(baseURL + "/logout", {
@@ -111,7 +111,7 @@ test("logout revokes the Inbox session before browser cleanup and forwards both 
   const request = logout();
   const result = await signOutOfInbox(request, () => revoke(request.headers));
   assert.equal(result.status, 303);
-  assert.equal(result.headers.get("location"), "/stackhub/logout");
+  assert.equal(result.headers.get("location"), "/");
   const cookies = result.headers.getSetCookie();
   assert.ok(cookies.some(value => value.startsWith(marker)));
   assert.ok(cookies.some(value => /session_token=;.*Max-Age=0/.test(value)));
@@ -145,7 +145,6 @@ test("login forwards the browser form and callback without permitting external r
   const form = `<form method="post" action="${broker}/api/auth/workos/local/start"></form>`;
   const callback = "?ticket=fixture&state=fixture";
   const signedOut = "__Host-stackhub_signed_out=" + "c".repeat(43);
-  const resume = "?signin=" + "c".repeat(43);
   let destination;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url.endsWith(callback)) {
@@ -153,7 +152,7 @@ test("login forwards the browser form and callback without permitting external r
       assert.equal(options.headers.get("cookie"), "__Host-stackhub_attempt=" + "b".repeat(43));
       return new Response(null, { status: 303, headers: { Location: "/" } });
     }
-    if (url.endsWith(resume)) assert.equal(options.headers.get("cookie"), signedOut);
+    if (options.headers.get("cookie")) assert.equal(options.headers.get("cookie"), signedOut);
     if (destination) return new Response(null, { status: 303, headers: { Location: destination } });
     assert.match(url, /^http:\/\/127\.0\.0\.1:18191\/login(?:\?|$)/);
     return new Response(form, { headers: { "Content-Type": "text/html", "Referrer-Policy": "origin" } });
@@ -162,7 +161,7 @@ test("login forwards the browser form and callback without permitting external r
   const start = await visit("/login");
   assert.equal(start.headers.get("referrer-policy"), "origin");
   assert.equal(await start.text(), form);
-  assert.equal(await (await proxyStackhubBrowser(new Request(baseURL + "/login" + resume, {
+  assert.equal(await (await proxyStackhubBrowser(new Request(baseURL + "/login", {
     headers: { cookie: signedOut },
   }), "/login")).text(), form);
   assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login", { method: "POST" }), "/login")).status, 405);

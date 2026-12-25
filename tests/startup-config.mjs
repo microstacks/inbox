@@ -32,7 +32,7 @@ test("bakes fixed flags and rewrites only indexed files, preserving unrelated by
   const unchanged = "apps/web/public/raw.bin";
   write(root, dynamic, Buffer.concat([
     Buffer.from([0xff]),
-    Buffer.from("http://NEXT_PUBLIC_BASE_URL_PLACEHOLDER NEXT_PUBLIC_INTEGRATIONS_ENABLED_PLACEHOLDER NEXT_PUBLIC_AI_MODEL_SETTINGS_DISABLED_PLACEHOLDER"),
+    Buffer.from("http://NEXT_PUBLIC_BASE_URL_PLACEHOLDER NEXT_PUBLIC_INBOX_SHARED_STACKHUB_PLACEHOLDER NEXT_PUBLIC_AI_MODEL_SETTINGS_DISABLED_PLACEHOLDER"),
   ]));
   write(root, fixed, "NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS_PLACEHOLDER");
   write(root, unchanged, Buffer.from([0, 0xff]));
@@ -41,9 +41,12 @@ test("bakes fixed flags and rewrites only indexed files, preserving unrelated by
   assert(!existsSync(join(delta, unchanged)));
   cpSync(delta, root, { recursive: true });
   assert.equal(readFileSync(join(root, fixed), "utf8"), "true");
-  assert.deepEqual(apply(root, { NEXT_PUBLIC_BASE_URL: "https://inbox.example.net" }, {}), { indexed: 1, changed: 1 });
+  assert.deepEqual(apply(root, {
+    NEXT_PUBLIC_BASE_URL: "https://inbox.example.net",
+    NEXT_PUBLIC_INBOX_SHARED_STACKHUB: "1",
+  }, {}), { indexed: 1, changed: 1 });
   assert.deepEqual(readFileSync(join(root, dynamic)), Buffer.concat([
-    Buffer.from([0xff]), Buffer.from("https://inbox.example.net  true"),
+    Buffer.from([0xff]), Buffer.from("https://inbox.example.net 1 true"),
   ]));
   assert.deepEqual(readFileSync(join(root, unchanged)), Buffer.from([0, 0xff]));
   assert.deepEqual(apply(root, {}, {}), { indexed: 1, changed: 0 });
