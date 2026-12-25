@@ -3,10 +3,10 @@
   "type": "service",
   "name": "google-auth",
   "path": "/google-auth",
-  "hash": "19eaca662e5d87704aafa92d643dd86f",
+  "hash": "a70c62ef48db03da1cd8e64a7660d1d0",
   "rank": 2,
   "image": {
-    "name": "microstacks/google-authorization@sha256:e775f0ee6e54d30dbbf497cc2d4ef5686c1747d86c7d6d2260f33df048bb81a6"
+    "name": "microstacks/google-authorization@sha256:b421df47d6e78539154c2a7542ea55ff046008031426e1c28b75b49ea8aec07e"
   },
   "command": [
     "/usr/local/bin/google-authorization"

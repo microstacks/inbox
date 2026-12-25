@@ -3,10 +3,10 @@
   "type": "service",
   "name": "stack-auth",
   "path": "/stack-auth",
-  "hash": "06c11522a4db456eb772bf3487778856",
+  "hash": "76202e86f02f6cd6a3c3b75e487d6929",
   "rank": 2,
   "image": {
-    "name": "microstacks/stackhub-auth@sha256:ff896ffa5b2ec9cd977d18261c9b87f97baa67066a574d7e4d608fa5ca96a5ac"
+    "name": "microstacks/stackhub-auth@sha256:5275605b484324fcaa1e3be69711b2b63a2d937310d5992fb45c482ca778f917"
   },
   "command": [
     "node"
