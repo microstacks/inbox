@@ -176,3 +176,18 @@ test("login forwards the browser form and callback without permitting external r
   }), "/login");
   assert.equal(result.headers.get("location"), "/");
 });
+
+test("starting from the Inbox login button ignores supplied callback parameters", async t => {
+  const cookie = "__Host-stackhub_signed_out=" + "c".repeat(43);
+  const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:18191/login");
+    assert.equal(options.headers.get("cookie"), cookie);
+    return new Response("Hosted sign-in handoff");
+  });
+  const response = await proxyStackhubBrowser(new Request(
+    baseURL + "/api/stack/shared/login-start?ticket=fixture&state=fixture&retry=1",
+    { headers: { cookie } },
+  ), "/login", false);
+  assert.equal(await response.text(), "Hosted sign-in handoff");
+  assert.equal(fetch.mock.callCount(), 1);
+});

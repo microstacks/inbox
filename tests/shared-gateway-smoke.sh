@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-gateway=$(sed 's@https://inbox.microstacks.local {@:28880 {@; /tls internal/d; s/127\.0\.0\.1:80/127.0.0.1:28881/g' startup/shared-auth.Caddyfile)
+gateway=$(sed 's@https://inbox.microstacks.local {@:28880 {@; /^[[:space:]]*tls /d; s/127\.0\.0\.1:80/127.0.0.1:28881/g' startup/shared-auth.Caddyfile)
 mock='
 :28881 {
 	route {
@@ -17,10 +17,11 @@ mock='
 		}
 		@login_callback {
 			path /api/stack/shared/login
-			query ticket=*
+			query state=*
 		}
 		respond @login_callback "SHARED_LOGIN{http.request.uri.query}"
-		respond /api/stack/shared/login STACK_SIGN_IN_FORM
+		respond /api/stack/shared/login-start STACK_SIGN_IN_FORM
+		respond /login INBOX_LOGIN
 		redir /api/stack/shared/logout / 303
 		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
@@ -48,8 +49,13 @@ $mock" caddy:2 -ec '
 			{ printf "%s\n" "$response"; cat /tmp/caddy.log; exit 1; }
 	}
 	check GET / "" "Location: /login"
-	check GET /login "" STACK_SIGN_IN_FORM
+	check GET /login "" INBOX_LOGIN
+	check GET "/login?retry=1" "" INBOX_LOGIN
+	check GET /_stack/auth/start "" STACK_SIGN_IN_FORM
+	check POST /_stack/auth/start "" "Location: /login"
 	check GET "/login?ticket=fixture&state=fixture" "" "SHARED_LOGINticket=fixture&state=fixture"
+	check GET "/login?error=denied&state=fixture" "" "SHARED_LOGINerror=denied&state=fixture"
+	check GET /api/stack/shared/login "" "Location: /login"
 	check GET / gateway=valid "Location: /api/auth/workos/gateway"
 	check GET /api/auth/workos/gateway gateway=valid SESSION_BRIDGE
 	check GET / "gateway=valid; inbox=valid" INBOX

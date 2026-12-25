@@ -111,18 +111,26 @@ HTTPS origin; connecting Gmail does not require a second sign-in.
 
 ## Shared authentication preview
 
-This opt-in stack uses StackHub Auth for `/login` and `/logout`, Google
-Authorization for `/google`, and Inbox for app routes. Caddy checks the
+This opt-in stack shows Inbox's branded page at `/login`. Its StackHub button
+starts sign-in through StackHub Auth; the same component processes the
+callback and handles `/logout`. Google Authorization handles `/google`. Caddy checks the
 shared session through Inbox's private backchannel. Inbox creates or reuses
 its own session based on the verified WorkOS subject, not an email match.
 The Gmail permission proof stays on the private backchannel.
+
+The shared-auth router reads `local/wildcard.crt` and `local/wildcard.key` from
+the installer's `microstacks-local-tls` volume, mounted read-only. Use a Sandbox
+provisioned with local HTTPS.
+Unlike the standalone HTTPS preview above, this router does not issue its
+own CA or require adding another certificate to the Mac's trust store.
 
 Register the existing public StackHub callback `/api/auth/workos/callback` on
 the public WorkOS Connect application. For staging that is
 `https://stackhub-oauth.onrender.com/api/auth/workos/callback`. Enable
 `STACK_SIGN_IN_HANDOFF_ENABLED=true` on the StackHub service. Installers and
-users do not register a local callback. A signed-out visit opens hosted
-sign-in without a device code, then StackHub sends the browser back to Inbox
+users do not register a local callback. A signed-out visit opens the Inbox
+login page. **Sign in with StackHub** opens hosted sign-in without a device
+code, then StackHub sends the browser back to Inbox
 with a short-lived one-time ticket. Inbox redeems it over HTTPS using its
 private verifier. This does not change **Add Google** or its callback.
 
@@ -159,8 +167,7 @@ python3 prepare_shared_preview.py \
 
 Run the printed deploy command from a clean Sandbox or after stopping the
 existing Inbox map without deleting its volumes. The CI preview uses distinct
-named volumes that persist across preview redeploys, including a separate TLS
-CA. Trust only its public CA certificate for
-`inbox.microstacks.local` before using the HTTPS site. Sign in, choose **Add
+named volumes that persist across preview redeploys and uses the installer's
+trusted certificate for `inbox.microstacks.local`. Sign in, choose **Add
 Google**, confirm Inbox loads mail, then sign out. Logout clears the local and
 gateway sessions without disconnecting the mailbox.

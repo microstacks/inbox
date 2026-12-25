@@ -114,6 +114,8 @@ def main():
                 volume["source"] = volume_prefix + "-" + volume["source"]
         write(path, block)
     gateway["volumes"][0]["source"] = volume_prefix + "-tls"
+    gateway["volumes"].append({"type": "volume", "source": "microstacks-local-tls",
+                               "target": "/run/microstacks/tls", "readOnly": True})
     write(directory / ".stack", gateway)
     if options.output is None:
         subprocess.run(["stack", "ls", "-r", "inbox"], cwd=directory.parent, check=True)

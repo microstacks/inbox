@@ -2,6 +2,7 @@
 # Author: Ashish Thakwani
 # SPDX-License-Identifier: BUSL-1.1
 
+import base64
 import hashlib
 import json
 import os
@@ -237,7 +238,18 @@ class ManifestTests(unittest.TestCase):
             auth_settings = env(json.loads((out / "stack-auth" / ".block").read_text()))
             self.assertEqual(auth_settings["STACK_AUTH_BROKER_ORIGIN"], "https://stackhub-oauth.onrender.com")
             self.assertEqual(auth_settings["STACK_AUTH_AFTER_LOGOUT"], "/")
-            self.assertEqual(gateway["volumes"][0]["source"], f"{prefix}-tls")
+            self.assertEqual(gateway["volumes"], [
+                {"type": "volume", "source": f"{prefix}-tls", "target": "/data"},
+                {"type": "volume", "source": "microstacks-local-tls",
+                 "target": "/run/microstacks/tls", "readOnly": True},
+            ])
+            pinned = load(".stack")
+            self.assertEqual(pinned["volumes"], gateway["volumes"])
+            caddy = base64.b64decode(env(gateway)["INBOX_SHARED_CADDYFILE"])
+            self.assertEqual(caddy, (ROOT / "startup/shared-auth.Caddyfile").read_bytes())
+            self.assertIn(b"\ttls /run/microstacks/tls/local/wildcard.crt /run/microstacks/tls/local/wildcard.key\n", caddy)
+            self.assertIn(b"path /_stack/auth/start", caddy)
+            self.assertIn(b"query state=*", caddy)
             for manifest in out.rglob(".block"):
                 block = json.loads(manifest.read_text())
                 for volume in block.get("volumes", []):

@@ -4,16 +4,37 @@
 }
 
 https://inbox.microstacks.local {
-	tls internal
-	@sign_in path /login
+	bind {$BIND_ADDRESS:0.0.0.0}
+	tls /run/microstacks/tls/local/wildcard.crt /run/microstacks/tls/local/wildcard.key
+	@sign_in_callback {
+		method GET
+		path /login
+		query state=*
+	}
+	@sign_in_start {
+		method GET
+		path /_stack/auth/start
+	}
+	@sign_in {
+		method GET HEAD
+		path /login
+	}
 	@sign_out path /logout
 	@gmail path /google
 	@assets path /_next/static/* /favicon.ico
 	@app_home path /
 
 	route {
-		handle @sign_in {
+		handle @sign_in_callback {
 			rewrite * /api/stack/shared/login
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @sign_in_start {
+			rewrite * /api/stack/shared/login-start
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @sign_in {
+			header Cache-Control no-store
 			reverse_proxy 127.0.0.1:80
 		}
 		handle @sign_out {

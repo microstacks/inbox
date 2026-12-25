@@ -1,0 +1,115 @@
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index bfa54e9..0254f55 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -12,12 +12,13 @@ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
+ import { getWorkosDeviceConfig } from "@/utils/auth/workos-device-client";
+ import { routerAuthEnabled } from "@/utils/auth/router";
++import { sharedStackhubEnabled } from "@/utils/auth/shared-stackhub";
+ import { isGoogleOauthEmulationEnabled } from "@/utils/gmail/oauth";
+ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
+ import { AlertBasic } from "@/components/Alert";
+-import { Button } from "@/components/ui/button";
++import { Button, buttonVariants } from "@/components/ui/button";
+ import { WELCOME_PATH } from "@/utils/config";
+ import { CrispChatLoggedOutVisible } from "@/components/CrispChat";
+ import { MutedText } from "@/components/Typography";
+@@ -39,7 +40,8 @@ export default async function AuthenticationPage(props: {
+   searchParams?: Promise<Record<string, string>>;
+ }) {
+   const searchParams = await props.searchParams;
+-  const session = await auth();
++  const sharedGateway = sharedStackhubEnabled();
++  const session = sharedGateway ? null : await auth();
+   const nextPath = normalizeInternalPath(searchParams?.next);
+   const isSelfHosted = env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS;
+ 
+@@ -63,13 +65,24 @@ export default async function AuthenticationPage(props: {
+     <div className="flex min-h-screen flex-col justify-center py-10 text-foreground">
+       <div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
+         <div className="flex flex-col text-center">
+-          <h1 className="font-title text-2xl text-foreground">Sign In</h1>
++          <h1 className="font-title text-2xl text-foreground">
++            {sharedGateway ? `Sign in to ${BRAND_NAME}` : "Sign In"}
++          </h1>
+           <p className="mt-4 text-muted-foreground">
+             Your AI personal assistant for email.
+           </p>
+         </div>
+         <div className="mt-4">
+-          {stackHubSignIn ? (
++          {sharedGateway ? (
++            <div className="px-4">
++              <a
++                className={buttonVariants({ className: "w-full" })}
++                href="/_stack/auth/start"
++              >
++                Sign in with StackHub
++              </a>
++            </div>
++          ) : stackHubSignIn ? (
+             <div className="space-y-4 px-4">
+               <StackHubSignIn next={nextPath} routerLanding={routerAuthEnabled() && (!nextPath || nextPath === "/")} />
+               <details>
+@@ -82,7 +95,17 @@ export default async function AuthenticationPage(props: {
+           ) : providerForm}
+         </div>
+ 
+-        {searchParams?.error && <ErrorAlert error={searchParams?.error} />}
++        {sharedGateway ? (
++          searchParams?.retry === "1" && (
++            <AlertBasic
++              variant="destructive"
++              title="Sign-in did not complete"
++              description="Please sign in again."
++            />
++          )
++        ) : (
++          searchParams?.error && <ErrorAlert error={searchParams.error} />
++        )}
+ 
+         {!isSelfHosted ? (
+           <MutedText className="px-8 pt-10 text-center">
+diff --git a/apps/web/app/api/stack/shared/[entry]/route.ts b/apps/web/app/api/stack/shared/[entry]/route.ts
+index 3440385..298e58c 100644
+--- a/apps/web/app/api/stack/shared/[entry]/route.ts
++++ b/apps/web/app/api/stack/shared/[entry]/route.ts
+@@ -26,6 +26,7 @@ export async function GET(req: NextRequest, context: Context) {
+   if (!sharedStackhubEnabled()) return new NextResponse(null, { status: 404 });
+   const { entry } = await context.params;
+   if (entry === "check") return check(req);
++  if (entry === "login-start") return proxyStackhubBrowser(req, "/login", false);
+   if (entry === "logout") {
+     const origin = process.env.NEXT_PUBLIC_BASE_URL || req.nextUrl.origin;
+     return NextResponse.redirect(new URL("/", origin), { status: 303, headers: { "Cache-Control": "no-store" } });
+diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
+index b04b3f1..0c71d71 100644
+--- a/apps/web/utils/auth/shared-stackhub.ts
++++ b/apps/web/utils/auth/shared-stackhub.ts
+@@ -39,7 +39,11 @@ export async function readStackhubIdentity(headers: Headers, includeProof = fals
+   return { ...user, accountId: `${user.issuer}#${user.subject}` };
+ }
+ 
+-export async function proxyStackhubBrowser(request: Request, path: "/login" | "/logout" | "/google") {
++export async function proxyStackhubBrowser(
++  request: Request,
++  path: "/login" | "/logout" | "/google",
++  includeLoginQuery = true,
++) {
+   const origin = path === "/google" ? gmailOrigin : authOrigin;
+   const headers = new Headers({ Cookie: authCookies(request.headers) });
+   const requestOrigin = request.headers.get("origin");
+@@ -68,7 +72,9 @@ export async function proxyStackhubBrowser(request: Request, path: "/login" | "/
+     }
+     body = Buffer.concat(parts);
+   }
+-  const search = method === "GET" && path === "/login" ? new URL(request.url).search : "";
++  const search = method === "GET" && path === "/login" && includeLoginQuery
++    ? new URL(request.url).search
++    : "";
+   if (search.length > 8192) return new Response(null, { status: 400 });
+   const upstream = await fetch(origin + path + search, {
+     method, headers, body, redirect: "manual", cache: "no-store",
