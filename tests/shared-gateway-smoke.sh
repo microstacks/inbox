@@ -60,7 +60,8 @@ $mock" caddy:2 -ec '
 	check POST /google/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check GET /session "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check POST /logout gateway=valid SHARED_LOGOUT
-	check GET /stackhub/logout "" APP_LOGOUT
+	check GET /stackhub/logout "" "Location: /"
+	check GET /stackhub/logout "__Host-stackhub_signed_out=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" APP_LOGOUT
 ')
 trap 'docker rm -f "$cid" >/dev/null' EXIT
 docker start "$cid" >/dev/null

@@ -18,7 +18,7 @@ registerHooks({
 const { betterAuth } = await import("better-auth");
 const { memoryAdapter } = await import("better-auth/adapters/memory");
 const { sharedStackhubPlugin } = await import("@/utils/auth/shared-stackhub-plugin");
-const { proxyStackhubBrowser, readStackhubIdentity } = await import("@/utils/auth/shared-stackhub");
+const { proxyStackhubBrowser, readStackhubIdentity, signOutOfInbox } = await import("@/utils/auth/shared-stackhub");
 const baseURL = "https://inbox.microstacks.local";
 const issuer = "https://fixture.authkit.app";
 
@@ -75,6 +75,51 @@ test("only the private authenticated session lookup receives the browser session
   });
   assert.equal((await readStackhubIdentity(headers, true)).subject, "user_gateway");
   assert.equal(await readStackhubIdentity(new Headers({ "X-StackHub-Subject": "user_forged" }), true), null);
+});
+
+test("logout revokes the Inbox session before browser cleanup and forwards both sets of cookies", async t => {
+  const db = { user: [], account: [], session: [], verification: [] };
+  const app = betterAuth({
+    baseURL, secret: "local-test-secret-for-better-auth-only-123456789",
+    database: memoryAdapter(db), rateLimit: { enabled: false },
+    plugins: [sharedStackhubPlugin(async () => {}, async () => ({
+      issuer, subject: "user_gateway", accountId: issuer + "#user_gateway",
+      email: "user@fixture.test", name: "Verified User",
+    }))],
+  });
+  const login = await app.handler(new Request(baseURL + "/api/auth/workos/gateway"));
+  assert.equal(db.session.length, 1);
+  const cookie = login.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+  const marker = "__Host-stackhub_signed_out=" + "s".repeat(43);
+  let allow = false;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:18191/logout");
+    assert.equal(options.method, "POST");
+    assert.equal(options.body.toString(), "action=logout");
+    const status = allow ? 303 : 403;
+    return new Response(null, { status, headers: allow ? {
+      Location: "/stackhub/logout", "Set-Cookie": marker + "; Path=/; Secure; HttpOnly",
+    } : {} });
+  });
+  const logout = () => new Request(baseURL + "/logout", {
+    method: "POST", headers: { cookie, origin: baseURL }, body: new URLSearchParams({ action: "logout" }),
+  });
+  const revoke = headers => app.api.signOut({ headers, asResponse: true });
+  assert.equal((await signOutOfInbox(logout(), () => assert.fail("gateway rejected logout"))).status, 403);
+  assert.equal(db.session.length, 1);
+  allow = true;
+  const request = logout();
+  const result = await signOutOfInbox(request, () => revoke(request.headers));
+  assert.equal(result.status, 303);
+  assert.equal(result.headers.get("location"), "/stackhub/logout");
+  const cookies = result.headers.getSetCookie();
+  assert.ok(cookies.some(value => value.startsWith(marker)));
+  assert.ok(cookies.some(value => /session_token=;.*Max-Age=0/.test(value)));
+  assert.equal(db.session.length, 0, "the original session cannot be replayed");
+  const failed = await signOutOfInbox(logout(), async () => new Response(null, { status: 503 }));
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get("location"), null);
+  assert.ok(failed.headers.getSetCookie().some(value => value.startsWith(marker)));
 });
 
 test("browser routes carry cookies and redirects but do not forward the private key", async t => {

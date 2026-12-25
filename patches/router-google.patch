@@ -58,17 +58,27 @@ new file mode 100644
 index 0000000..6d271ee
 --- /dev/null
 +++ b/apps/web/app/(landing)/stackhub/logout/page.tsx
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,28 @@
 +"use client";
 +
 +import { useEffect } from "react";
 +import { ClientBasicLayout } from "@/components/layouts/ClientBasicLayout";
 +import { Loading } from "@/components/Loading";
-+import { logOut } from "@/utils/user";
++import { clearLocalSessionData } from "@/utils/user";
 +
 +export default function StackHubLogoutPage() {
 +  useEffect(() => {
-+    void logOut("/");
++    let finished = false;
++    const next = () => {
++      if (!finished) window.location.replace("/");
++      finished = true;
++    };
++    const timeout = window.setTimeout(next, 3000);
++    void clearLocalSessionData().catch(() => undefined).finally(() => {
++      window.clearTimeout(timeout);
++      next();
++    });
++    return () => { finished = true; window.clearTimeout(timeout); };
 +  }, []);
 +
 +  return (
@@ -259,12 +269,13 @@ new file mode 100644
 index 0000000..23919ca
 --- /dev/null
 +++ b/apps/web/app/api/stack/shared/[entry]/route.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +import { NextRequest, NextResponse } from "next/server";
-+import { auth } from "@/utils/auth";
++import { auth, betterAuthConfig } from "@/utils/auth";
++import { clearLastEmailAccountCookie } from "@/utils/cookies.server";
 +import prisma from "@/utils/prisma";
 +import {
-+  proxyStackhubBrowser, readStackhubIdentity, sharedStackhubEnabled, stackhubProvider,
++  proxyStackhubBrowser, readStackhubIdentity, sharedStackhubEnabled, signOutOfInbox, stackhubProvider,
 +} from "@/utils/auth/shared-stackhub";
 +
 +async function check(req: NextRequest) {
@@ -298,7 +309,11 @@ index 0000000..23919ca
 +  const { entry } = await context.params;
 +  if (entry === "login") return new NextResponse(null, { status: 405, headers: { Allow: "GET" } });
 +  if (entry !== "logout") return new NextResponse(null, { status: 404 });
-+  return proxyStackhubBrowser(req, `/${entry}`);
++  return signOutOfInbox(req, async () => {
++    const response = await betterAuthConfig.api.signOut({ headers: req.headers, asResponse: true });
++    if (response.ok) await clearLastEmailAccountCookie();
++    return response;
++  });
 +}
 diff --git a/apps/web/components/NavUser.tsx b/apps/web/components/NavUser.tsx
 index c168b16..cfc4d1b 100644
@@ -409,7 +424,7 @@ new file mode 100644
 index 0000000..aa65311
 --- /dev/null
 +++ b/apps/web/utils/auth/shared-stackhub.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,105 @@
 +import { z } from "zod";
 +
 +const authOrigin = "http://127.0.0.1:18191";
@@ -499,6 +514,22 @@ index 0000000..aa65311
 +  if (path !== "/google") for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);
 +  return new Response(upstream.body, { status: upstream.status, headers: response });
 +}
++
++export async function signOutOfInbox(request: Request, revoke: () => Promise<Response>) {
++  const gateway = await proxyStackhubBrowser(request, "/logout");
++  if (gateway.status !== 303) return gateway;
++
++  const headers = new Headers(gateway.headers);
++  try {
++    const inbox = await revoke();
++    if (!inbox.ok) throw new Error("Inbox sign-out failed");
++    for (const cookie of inbox.headers.getSetCookie()) headers.append("Set-Cookie", cookie);
++    return new Response(null, { status: 303, headers });
++  } catch {
++    headers.delete("Location");
++    return new Response("Inbox could not finish signing out. Please retry.", { status: 503, headers });
++  }
++}
 diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
 index 03657a6..2daf626 100644
 --- a/apps/web/utils/gmail/broker-oauth.ts
@@ -551,3 +582,26 @@ index 0000000..88aa1ec
 +  const error = url.searchParams.get("error");
 +  return new URL(error ? "/?google=not-connected" : "/", origin).href;
 +}
+diff --git a/apps/web/utils/user.ts b/apps/web/utils/user.ts
+--- a/apps/web/utils/user.ts
++++ b/apps/web/utils/user.ts
+@@ -10,13 +10,17 @@ import { wipeLocalMailbox } from "@/utils/mail-engine/wipe-local-mailbox";
+ import { clearLocalReplyDrafts } from "@/utils/mail-engine/reply-drafts";
+ import { clearPersistedSwrCache } from "@/utils/swr-persistence";
+
+-export async function logOut(callbackUrl?: string) {
++export async function clearLocalSessionData() {
+   await closeActiveMailEngine();
+-  clearLastEmailAccountAction();
+   clearPersistedSwrCache();
+   clearLocalReplyDrafts();
+   await clearOfflineMailCache();
+   await wipeLocalMailbox();
++}
++
++export async function logOut(callbackUrl?: string) {
++  await clearLocalSessionData();
++  clearLastEmailAccountAction();
+
+   await signOut({
+     fetchOptions: {

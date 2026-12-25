@@ -24,7 +24,7 @@ concurrency:
 
 env:
   IMAGE: microstacks/inbox-zero
-  AUTH_REVISION: d46b9349db658fc1052bbf6fbab8d8c71f5bea2c
+  AUTH_REVISION: 33b2685d29a2960ee5055de098ac338ad3e05683
   GOOGLE_REVISION: eabe1b54f2737265ff9b19c292d9cbc94511b3cd
 
 jobs:
