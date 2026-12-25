@@ -23,10 +23,14 @@ const { stackHubLandingHref } = await import("@/utils/auth/stackhub-landing");
 const baseURL = "https://inbox.microstacks.local";
 const issuer = "https://fixture.authkit.app";
 
-test("the Inbox login homepage starts StackHub sign-in and sends product links to the hosted site", () => {
-  assert.equal(stackHubLandingHref("/login"), "/_stack/auth/start");
-  assert.equal(stackHubLandingHref("/login?next=%2Fwelcome-upgrade"), "/_stack/auth/start");
-  assert.equal(stackHubLandingHref("/"), "/login");
+test("only the homepage StackHub CTA uses the local sign-in endpoint", () => {
+  assert.equal(stackHubLandingHref("/_stack/auth/start"), "/_stack/auth/start");
+  assert.equal(stackHubLandingHref("/login"), "https://www.getinboxzero.com/login");
+  assert.equal(
+    stackHubLandingHref("/login?next=%2Fwelcome-upgrade"),
+    "https://www.getinboxzero.com/login?next=%2Fwelcome-upgrade",
+  );
+  assert.equal(stackHubLandingHref("/"), "https://www.getinboxzero.com/");
   assert.equal(stackHubLandingHref("#email-client"), "#email-client");
   assert.equal(stackHubLandingHref("/pricing"), "https://www.getinboxzero.com/pricing");
   assert.equal(stackHubLandingHref("mailto:support@getinboxzero.com"), "mailto:support@getinboxzero.com");

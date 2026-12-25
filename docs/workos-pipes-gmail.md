@@ -111,7 +111,8 @@ HTTPS origin; connecting Gmail does not require a second sign-in.
 
 ## Shared authentication preview
 
-This opt-in stack shows the full Inbox Zero homepage at `/login`. Its StackHub button
+This opt-in stack shows the full Inbox Zero homepage at `/login`. Its main
+**Login via StackHub** button
 starts sign-in through StackHub Auth; the same component processes the
 callback and handles `/logout`. Google Authorization handles `/google`. Caddy checks the
 shared session through Inbox's private backchannel. Inbox creates or reuses
@@ -129,7 +130,7 @@ the public WorkOS Connect application. For staging that is
 `https://stackhub-oauth.onrender.com/api/auth/workos/callback`. Enable
 `STACK_SIGN_IN_HANDOFF_ENABLED=true` on the StackHub service. Installers and
 users do not register a local callback. A signed-out visit opens the Inbox
-login page. **Sign in with StackHub** opens hosted sign-in without a device
+login page. **Login via StackHub** opens hosted sign-in without a device
 code, then StackHub sends the browser back to Inbox
 with a short-lived one-time ticket. Inbox redeems it over HTTPS using its
 private verifier. This does not change **Add Google** or its callback.

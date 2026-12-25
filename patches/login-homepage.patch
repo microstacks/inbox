@@ -10,15 +10,17 @@ index e241753..dda893e 100644
  import { Outlook } from "@/components/new-landing/icons/Outlook";
  import {
 diff --git a/apps/web/app/(landing)/home/HomePage.tsx b/apps/web/app/(landing)/home/HomePage.tsx
-index 50cbc91..6d3d7a9 100644
+index 50cbc91..741322d 100644
 --- a/apps/web/app/(landing)/home/HomePage.tsx
 +++ b/apps/web/app/(landing)/home/HomePage.tsx
-@@ -20,11 +20,20 @@ import { FAQs } from "@/app/(landing)/home/FAQs";
+@@ -20,11 +20,22 @@ import { FAQs } from "@/app/(landing)/home/FAQs";
  import { FinalCTA } from "@/app/(landing)/home/FinalCTA";
  import { WordReveal } from "@/components/new-landing/common/WordReveal";
  import { SectionLink } from "@/components/new-landing/common/SectionLink";
 +import { AlertBasic } from "@/components/Alert";
++import { CallToAction } from "@/components/new-landing/CallToAction";
  import { env } from "@/env";
++import { STACKHUB_LOGIN_START } from "@/utils/auth/stackhub-landing";
  import { BRAND_NAME } from "@/utils/branding";
  
 -export function HomePage({ locale }: { locale: Locale }) {
@@ -36,7 +38,7 @@ index 50cbc91..6d3d7a9 100644
      return (
        <BasicLayout locale={locale}>
          <Hero
-@@ -41,7 +50,16 @@ export function HomePage({ locale }: { locale: Locale }) {
+@@ -41,7 +52,16 @@ export function HomePage({ locale }: { locale: Locale }) {
    }
  
    return (
@@ -54,6 +56,22 @@ index 50cbc91..6d3d7a9 100644
        <Hero
          badge={
            <SectionLink sectionId={EMAIL_CLIENT_SECTION_ID}>
+@@ -49,6 +69,15 @@ export function HomePage({ locale }: { locale: Locale }) {
+           </SectionLink>
+         }
+         title={<HeroTitle />}
++        cta={
++          stackHubLogin ? (
++            <CallToAction
++              href={STACKHUB_LOGIN_START}
++              text="Login via StackHub"
++              className="flex-wrap"
++            />
++          ) : undefined
++        }
+         subtitle={
+           <Trans>
+             {BRAND_NAME} organizes your inbox and calendar, drafts replies in
 diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
 index 0254f55..88caebb 100644
 --- a/apps/web/app/(landing)/login/page.tsx
@@ -381,10 +399,10 @@ index d45b971..1393991 100644
      const selfHostedFooter = {
        resources: [
 diff --git a/apps/web/components/new-landing/sections/Header.tsx b/apps/web/components/new-landing/sections/Header.tsx
-index d49ae55..c092d3a 100644
+index d49ae55..a9e2dfd 100644
 --- a/apps/web/components/new-landing/sections/Header.tsx
 +++ b/apps/web/components/new-landing/sections/Header.tsx
-@@ -1,12 +1,15 @@
+@@ -1,12 +1,12 @@
  "use client";
  
 -import Link from "next/link";
@@ -394,22 +412,11 @@ index d49ae55..c092d3a 100644
  import { Logo } from "@/components/new-landing/common/Logo";
  import { Button } from "@/components/new-landing/common/Button";
  import { HeaderLinks } from "@/components/new-landing/HeaderLinks";
-+import {
-+  LandingLink,
-+  useStackHubLoginLanding,
-+} from "@/components/new-landing/LandingLink";
++import { LandingLink } from "@/components/new-landing/LandingLink";
  import { landingPageAnalytics } from "@/hooks/useAnalytics";
  
  interface HeaderProps {
-@@ -15,6 +18,7 @@ interface HeaderProps {
- 
- export function Header({ className }: HeaderProps) {
-   const posthog = usePostHog();
-+  const stackHubLogin = useStackHubLoginLanding();
- 
-   return (
-     <header
-@@ -33,23 +37,23 @@ export function Header({ className }: HeaderProps) {
+@@ -33,23 +33,23 @@ export function Header({ className }: HeaderProps) {
        <div className="flex items-center gap-3">
          <div className="hidden md:block">
            <Button variant="secondary" asChild>
@@ -418,9 +425,8 @@ index d49ae55..c092d3a 100644
                href="/login"
                onClick={() => landingPageAnalytics.logInClicked(posthog)}
              >
--              <Trans>Log in</Trans>
+               <Trans>Log in</Trans>
 -            </Link>
-+              {stackHubLogin ? "Sign in with StackHub" : <Trans>Log in</Trans>}
 +            </LandingLink>
            </Button>
          </div>
@@ -532,16 +538,14 @@ index bc3d572..008e6ea 100644
    SectionContent,
 diff --git a/apps/web/utils/auth/stackhub-landing.ts b/apps/web/utils/auth/stackhub-landing.ts
 new file mode 100644
-index 0000000..a3f8d8a
+index 0000000..97dee3e
 --- /dev/null
 +++ b/apps/web/utils/auth/stackhub-landing.ts
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,9 @@
 +export const STACKHUB_LOGIN_START = "/_stack/auth/start";
 +
 +export function stackHubLandingHref(href: string): string {
-+  const path = href.split(/[?#]/, 1)[0];
-+  if (path === "/login") return STACKHUB_LOGIN_START;
-+  if (path === "/") return "/login";
++  if (href === STACKHUB_LOGIN_START) return href;
 +  if (href.startsWith("/") && !href.startsWith("//")) {
 +    return `https://www.getinboxzero.com${href}`;
 +  }
