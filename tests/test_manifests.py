@@ -218,6 +218,7 @@ class ManifestTests(unittest.TestCase):
             root = json.loads((out / ".block").read_text())
             self.assertEqual(root["image"]["name"], inbox)
             self.assertEqual(env(root)["INBOX_GMAIL_TOKEN_URL"], "http://127.0.0.1:18190/google/token")
+            self.assertEqual(env(root)["INBOX_STACKHUB_SIGN_IN_ORIGIN"], "https://stackhub-oauth.onrender.com")
             required = env(root)["com.microstacks.require.endpoint"].split(",")
             for component, image, port, command, key in (
                 ("stack-auth", auth, 18191, "node", "STACK_AUTH_BUNDLE"),
@@ -232,6 +233,8 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn(key, env(block))
                 self.assertEqual(required.count(f"127.0.0.1:{port}"), 1)
             gateway = json.loads((out / ".stack").read_text())
+            auth_settings = env(json.loads((out / "stack-auth" / ".block").read_text()))
+            self.assertEqual(auth_settings["STACK_AUTH_BROKER_ORIGIN"], env(root)["INBOX_STACKHUB_SIGN_IN_ORIGIN"])
             self.assertEqual(gateway["volumes"][0]["source"], f"{prefix}-tls")
             for manifest in out.rglob(".block"):
                 block = json.loads(manifest.read_text())

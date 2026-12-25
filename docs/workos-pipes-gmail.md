@@ -117,12 +117,14 @@ shared session through Inbox's private backchannel. Inbox creates or reuses
 its own session based on the verified WorkOS subject, not an email match.
 The Gmail permission proof stays on the private backchannel.
 
-In the Inbox public WorkOS Connect application's settings, register
-`https://inbox.microstacks.local/login` as a redirect URI and enable the
-desired sign-in methods in AuthKit. The shared preview uses hosted browser
-sign-in with PKCE instead of showing a device code. End users do not need to
-register their own client. A signed-out visit goes straight to hosted sign-in,
-and **Add Google** starts the existing Gmail flow without another button.
+Register the public StackHub callback `/api/inbox/sign-in/callback` on the
+existing Inbox WorkOS Connect application. For staging that is
+`https://stackhub-oauth.onrender.com/api/inbox/sign-in/callback`. Enable
+`INBOX_SIGN_IN_HANDOFF_ENABLED=true` on the StackHub service. Installers and
+users do not register a local callback. A signed-out visit opens hosted
+sign-in without a device code, then StackHub sends the browser back to Inbox
+with a short-lived one-time ticket. Inbox redeems it over HTTPS using its
+private verifier. This does not change **Add Google** or its callback.
 
 Run the route smoke test without changing a deployed stack:
 

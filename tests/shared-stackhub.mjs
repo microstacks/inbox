@@ -96,14 +96,15 @@ test("browser routes carry cookies and redirects but do not forward the private 
 });
 
 test("only login initiates the configured hosted sign-in and receives the callback query", async t => {
-  const previous = process.env.INBOX_WORKOS_ISSUER;
-  process.env.INBOX_WORKOS_ISSUER = issuer;
+  const broker = "https://stackhub.fixture.test";
+  const previous = process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN;
+  process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN = broker;
   t.after(() => {
-    if (previous === undefined) delete process.env.INBOX_WORKOS_ISSUER;
-    else process.env.INBOX_WORKOS_ISSUER = previous;
+    if (previous === undefined) delete process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN;
+    else process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN = previous;
   });
-  const authorize = issuer + "/oauth2/authorize?state=fixture";
-  const callback = "?code=fixture&state=fixture&iss=" + encodeURIComponent(issuer);
+  const authorize = broker + "/api/inbox/sign-in/start?attempt=fixture";
+  const callback = "?ticket=fixture&state=fixture";
   const signedOut = "__Host-stackhub_signed_out=" + "c".repeat(43);
   const resume = "?signin=" + "c".repeat(43);
   let destination = authorize;
@@ -124,7 +125,7 @@ test("only login initiates the configured hosted sign-in and receives the callba
   assert.equal((await visit("/logout")).status, 502);
   assert.equal((await visit("/google")).status, 502);
   assert.equal((await proxyStackhubBrowser(new Request(baseURL + "/login", { method: "POST" }), "/login")).status, 405);
-  for (const rejected of ["https://other.test/oauth2/authorize", issuer + "/other", "//other.test/oauth2/authorize"]) {
+  for (const rejected of [issuer + "/oauth2/authorize", broker + "/other", "//other.test/api/inbox/sign-in/start"]) {
     destination = rejected;
     assert.equal((await visit("/login")).status, 502);
   }

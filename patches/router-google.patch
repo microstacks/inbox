@@ -406,7 +406,7 @@ index 0000000..017263e
 +}
 diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
 new file mode 100644
-index 0000000..3344f37
+index 0000000..5365bad
 --- /dev/null
 +++ b/apps/web/utils/auth/shared-stackhub.ts
 @@ -0,0 +1,97 @@
@@ -495,10 +495,10 @@ index 0000000..3344f37
 +  if (location) {
 +    if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) {
 +      const target = URL.parse(location);
-+      const issuer = URL.parse(process.env.INBOX_WORKOS_ISSUER || "");
-+      if (method !== "GET" || path !== "/login" || !target || !issuer ||
-+          target.protocol !== "https:" || target.origin !== issuer.origin ||
-+          target.pathname !== "/oauth2/authorize" || target.username || target.password || target.hash) {
++      const broker = URL.parse(process.env.INBOX_STACKHUB_SIGN_IN_ORIGIN || "");
++      if (method !== "GET" || path !== "/login" || !target || !broker ||
++          target.protocol !== "https:" || target.origin !== broker.origin ||
++          target.pathname !== "/api/inbox/sign-in/start" || target.username || target.password || target.hash) {
 +        return new Response(null, { status: 502 });
 +      }
 +    }

@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-from prepare_desktop import IMAGE_DIGEST, ROOT, broker_manifest
+from prepare_desktop import IMAGE_DIGEST, ROOT, broker_manifest, origin
 
 
 def load(path):
@@ -53,6 +53,7 @@ def main():
     parser.add_argument("--output", type=Path, help="Generate into this new directory without running Stack")
     parser.add_argument("--volume-prefix", help="Stable prefix for the preview's isolated named volumes")
     parser.add_argument("--pipes-origin", default="https://stackhub-oauth.onrender.com")
+    parser.add_argument("--sign-in-origin", default="https://stackhub-oauth.onrender.com")
     parser.add_argument("--issuer", default="https://panoramic-conch-67-staging.authkit.app")
     parser.add_argument("--client-id", default="client_01MAKDXZQ4YDAZP41R4PP9CPD7")
     options = parser.parse_args()
@@ -68,10 +69,12 @@ def main():
     for top in ("ollama", "postgres", "redis-http", "secrets"):
         for source in (ROOT / top).rglob(".block"):
             write(directory / source.relative_to(ROOT), load(source))
+    workos_issuer = origin(options.issuer, ("https",))
     root = broker_manifest(load(ROOT / ".block"), options.image, options.pipes_origin, public,
-                           options.issuer, options.client_id, pipes=True, router_google=True,
+                           workos_issuer, options.client_id, pipes=True, router_google=True,
                            gmail_token_url="http://127.0.0.1:18190/google/token")
-    update_env(root, INBOX_SHARED_STACKHUB="1")
+    sign_in_origin = origin(options.sign_in_origin, ("https",))
+    update_env(root, INBOX_SHARED_STACKHUB="1", INBOX_STACKHUB_SIGN_IN_ORIGIN=sign_in_origin)
     for item in root["env"]:
         if item["key"] == "com.microstacks.require.endpoint":
             endpoints = [*item["value"].split(","), "127.0.0.1:18190", "127.0.0.1:18191"]
@@ -81,8 +84,8 @@ def main():
     auth = service(load(options.auth_repo / ".block"), "stack-auth", 18191)
     if options.auth_image:
         use_image(auth, options.auth_image, ["node"], ["/app/main.mjs"], "STACK_AUTH_BUNDLE")
-    update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=options.issuer,
-               STACK_AUTH_WORKOS_CLIENT_ID=options.client_id, STACK_AUTH_AFTER_LOGOUT="/stackhub/logout",
+    update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=workos_issuer,
+               STACK_AUTH_BROKER_ORIGIN=sign_in_origin, STACK_AUTH_AFTER_LOGOUT="/stackhub/logout",
                STACK_AUTH_ROUTER_KEY="secret://127.0.0.1:7373/internal-api-key")
     write(directory / "stack-auth" / ".block", auth)
     secret_link = load(ROOT / "postgres" / "secrets" / ".block")

@@ -24,7 +24,7 @@ concurrency:
 
 env:
   IMAGE: microstacks/inbox-zero
-  AUTH_REVISION: 68bc6d3c206829b8a3f527acee65096c39d6e493
+  AUTH_REVISION: a47c4878ed9000d1d07aecc86c5ad668aeadd6a1
   GOOGLE_REVISION: eabe1b54f2737265ff9b19c292d9cbc94511b3cd
 
 jobs:
@@ -222,13 +222,15 @@ jobs:
           AUTH_IMAGE: ${{ needs.shared-components.outputs.auth }}
           GOOGLE_IMAGE: ${{ needs.shared-components.outputs.google }}
           PIPES_ORIGIN: ${{ vars.INBOX_WORKOS_PIPES_ORIGIN || 'https://stackhub-oauth.onrender.com' }}
+          SIGN_IN_ORIGIN: ${{ vars.INBOX_STACKHUB_SIGN_IN_ORIGIN || 'https://stackhub-oauth.onrender.com' }}
         run: |
           [[ "$AUTH_IMAGE" =~ ^microstacks/stackhub-auth@sha256:[0-9a-f]{64}$ ]]
           [[ "$GOOGLE_IMAGE" =~ ^microstacks/google-authorization@sha256:[0-9a-f]{64}$ ]]
           python3 prepare_shared_preview.py \
             --image "$INBOX_IMAGE" --auth-image "$AUTH_IMAGE" --google-image "$GOOGLE_IMAGE" \
             --auth-repo _components/auth --google-repo _components/google \
-            --pipes-origin "$PIPES_ORIGIN" --volume-prefix inbox-shared-auth-preview \
+            --pipes-origin "$PIPES_ORIGIN" --sign-in-origin "$SIGN_IN_ORIGIN" \
+            --volume-prefix inbox-shared-auth-preview \
             --output "$RUNNER_TEMP/preview/inbox"
           cp -R "$RUNNER_TEMP/preview/inbox/." .
           git add -- .block .stack google-auth ollama postgres redis-http secrets stack-auth
