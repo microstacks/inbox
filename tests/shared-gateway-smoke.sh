@@ -25,6 +25,8 @@ mock='
 		redir /api/stack/shared/logout / 303
 		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
+		respond /images/new-landing/video-thumbnail.webp PUBLIC_IMAGE
+		respond /_next/image PRIVATE_IMAGE_OPTIMIZER
 		respond /connect-mailbox INBOX
 		respond 404
 	}
@@ -51,6 +53,9 @@ $mock" caddy:2 -ec '
 	check GET / "" "Location: /login"
 	check GET /login "" INBOX_LOGIN
 	check GET "/login?retry=1" "" INBOX_LOGIN
+	check GET /images/new-landing/video-thumbnail.webp "" PUBLIC_IMAGE
+	check POST /images/new-landing/video-thumbnail.webp "" "Location: /login"
+	check GET "/_next/image?url=/images/new-landing/video-thumbnail.webp&w=640&q=75" "" "Location: /login"
 	check GET /_stack/auth/start "" STACK_SIGN_IN_FORM
 	check POST /_stack/auth/start "" "Location: /login"
 	check GET "/login?ticket=fixture&state=fixture" "" "SHARED_LOGINticket=fixture&state=fixture"

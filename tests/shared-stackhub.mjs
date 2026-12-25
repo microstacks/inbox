@@ -19,8 +19,18 @@ const { betterAuth } = await import("better-auth");
 const { memoryAdapter } = await import("better-auth/adapters/memory");
 const { sharedStackhubPlugin } = await import("@/utils/auth/shared-stackhub-plugin");
 const { proxyStackhubBrowser, readStackhubIdentity, signOutOfInbox } = await import("@/utils/auth/shared-stackhub");
+const { stackHubLandingHref } = await import("@/utils/auth/stackhub-landing");
 const baseURL = "https://inbox.microstacks.local";
 const issuer = "https://fixture.authkit.app";
+
+test("the Inbox login homepage starts StackHub sign-in and sends product links to the hosted site", () => {
+  assert.equal(stackHubLandingHref("/login"), "/_stack/auth/start");
+  assert.equal(stackHubLandingHref("/login?next=%2Fwelcome-upgrade"), "/_stack/auth/start");
+  assert.equal(stackHubLandingHref("/"), "/login");
+  assert.equal(stackHubLandingHref("#email-client"), "#email-client");
+  assert.equal(stackHubLandingHref("/pricing"), "https://www.getinboxzero.com/pricing");
+  assert.equal(stackHubLandingHref("mailto:support@getinboxzero.com"), "mailto:support@getinboxzero.com");
+});
 
 test("Inbox provisions by verified subject and never merges a different identity by email", async () => {
   const db = { user: [], account: [], session: [], verification: [] };

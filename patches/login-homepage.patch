@@ -1,0 +1,549 @@
+diff --git a/apps/web/app/(landing)/home/Hero.tsx b/apps/web/app/(landing)/home/Hero.tsx
+index e241753..dda893e 100644
+--- a/apps/web/app/(landing)/home/Hero.tsx
++++ b/apps/web/app/(landing)/home/Hero.tsx
+@@ -1,5 +1,5 @@
+ import { Trans, useLingui } from "@lingui/react/macro";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { Gmail } from "@/components/new-landing/icons/Gmail";
+ import { Outlook } from "@/components/new-landing/icons/Outlook";
+ import {
+diff --git a/apps/web/app/(landing)/home/HomePage.tsx b/apps/web/app/(landing)/home/HomePage.tsx
+index 50cbc91..6d3d7a9 100644
+--- a/apps/web/app/(landing)/home/HomePage.tsx
++++ b/apps/web/app/(landing)/home/HomePage.tsx
+@@ -20,11 +20,20 @@ import { FAQs } from "@/app/(landing)/home/FAQs";
+ import { FinalCTA } from "@/app/(landing)/home/FinalCTA";
+ import { WordReveal } from "@/components/new-landing/common/WordReveal";
+ import { SectionLink } from "@/components/new-landing/common/SectionLink";
++import { AlertBasic } from "@/components/Alert";
+ import { env } from "@/env";
+ import { BRAND_NAME } from "@/utils/branding";
+ 
+-export function HomePage({ locale }: { locale: Locale }) {
+-  if (env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS) {
++export function HomePage({
++  locale,
++  stackHubLogin = false,
++  retrySignIn = false,
++}: {
++  locale: Locale;
++  stackHubLogin?: boolean;
++  retrySignIn?: boolean;
++}) {
++  if (env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS && !stackHubLogin) {
+     return (
+       <BasicLayout locale={locale}>
+         <Hero
+@@ -41,7 +50,16 @@ export function HomePage({ locale }: { locale: Locale }) {
+   }
+ 
+   return (
+-    <BasicLayout locale={locale}>
++    <BasicLayout locale={locale} stackHubLogin={stackHubLogin}>
++      {retrySignIn ? (
++        <div className="mx-auto mt-6 max-w-md">
++          <AlertBasic
++            variant="destructive"
++            title="Sign-in did not complete"
++            description="Please sign in again."
++          />
++        </div>
++      ) : null}
+       <Hero
+         badge={
+           <SectionLink sectionId={EMAIL_CLIENT_SECTION_ID}>
+diff --git a/apps/web/app/(landing)/login/page.tsx b/apps/web/app/(landing)/login/page.tsx
+index 0254f55..88caebb 100644
+--- a/apps/web/app/(landing)/login/page.tsx
++++ b/apps/web/app/(landing)/login/page.tsx
+@@ -2,6 +2,7 @@ import { Suspense } from "react";
+ import type { Metadata } from "next";
+ import { redirect } from "next/navigation";
+ import Link from "next/link";
++import { HomePage } from "@/app/(landing)/home/HomePage";
+ import { LoginForm } from "@/app/(landing)/login/LoginForm";
+ import { StackHubSignIn } from "@/app/(landing)/login/StackHubSignIn";
+ import {
+@@ -18,7 +19,7 @@ import { isDesktopGoogleOauth } from "@/utils/gmail/desktop-oauth";
+ import { brokerOrigin } from "@/utils/gmail/broker-oauth";
+ import { getEnabledLoginProviders } from "@/utils/oauth/login-providers";
+ import { AlertBasic } from "@/components/Alert";
+-import { Button, buttonVariants } from "@/components/ui/button";
++import { Button } from "@/components/ui/button";
+ import { WELCOME_PATH } from "@/utils/config";
+ import { CrispChatLoggedOutVisible } from "@/components/CrispChat";
+ import { MutedText } from "@/components/Typography";
+@@ -40,8 +41,17 @@ export default async function AuthenticationPage(props: {
+   searchParams?: Promise<Record<string, string>>;
+ }) {
+   const searchParams = await props.searchParams;
+-  const sharedGateway = sharedStackhubEnabled();
+-  const session = sharedGateway ? null : await auth();
++  if (sharedStackhubEnabled()) {
++    return (
++      <HomePage
++        locale="en"
++        stackHubLogin
++        retrySignIn={searchParams?.retry === "1"}
++      />
++    );
++  }
++
++  const session = await auth();
+   const nextPath = normalizeInternalPath(searchParams?.next);
+   const isSelfHosted = env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS;
+ 
+@@ -65,24 +75,13 @@ export default async function AuthenticationPage(props: {
+     <div className="flex min-h-screen flex-col justify-center py-10 text-foreground">
+       <div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
+         <div className="flex flex-col text-center">
+-          <h1 className="font-title text-2xl text-foreground">
+-            {sharedGateway ? `Sign in to ${BRAND_NAME}` : "Sign In"}
+-          </h1>
++          <h1 className="font-title text-2xl text-foreground">Sign In</h1>
+           <p className="mt-4 text-muted-foreground">
+             Your AI personal assistant for email.
+           </p>
+         </div>
+         <div className="mt-4">
+-          {sharedGateway ? (
+-            <div className="px-4">
+-              <a
+-                className={buttonVariants({ className: "w-full" })}
+-                href="/_stack/auth/start"
+-              >
+-                Sign in with StackHub
+-              </a>
+-            </div>
+-          ) : stackHubSignIn ? (
++          {stackHubSignIn ? (
+             <div className="space-y-4 px-4">
+               <StackHubSignIn next={nextPath} routerLanding={routerAuthEnabled() && (!nextPath || nextPath === "/")} />
+               <details>
+@@ -95,17 +94,7 @@ export default async function AuthenticationPage(props: {
+           ) : providerForm}
+         </div>
+ 
+-        {sharedGateway ? (
+-          searchParams?.retry === "1" && (
+-            <AlertBasic
+-              variant="destructive"
+-              title="Sign-in did not complete"
+-              description="Please sign in again."
+-            />
+-          )
+-        ) : (
+-          searchParams?.error && <ErrorAlert error={searchParams.error} />
+-        )}
++        {searchParams?.error && <ErrorAlert error={searchParams.error} />}
+ 
+         {!isSelfHosted ? (
+           <MutedText className="px-8 pt-10 text-center">
+diff --git a/apps/web/components/layouts/BasicLayout.tsx b/apps/web/components/layouts/BasicLayout.tsx
+index da78f53..2aec8a3 100644
+--- a/apps/web/components/layouts/BasicLayout.tsx
++++ b/apps/web/components/layouts/BasicLayout.tsx
+@@ -11,10 +11,12 @@ export function BasicLayout({
+   children,
+   locale = DEFAULT_LOCALE,
+   messages,
++  stackHubLogin = false,
+ }: {
+   children: React.ReactNode;
+   locale?: Locale;
+   messages?: Messages;
++  stackHubLogin?: boolean;
+ }) {
+   initLandingLingui(locale, messages);
+ 
+@@ -23,7 +25,9 @@ export function BasicLayout({
+       locale={locale}
+       messages={getLandingMessages(locale, messages)}
+     >
+-      <BasicLayoutShell>{children}</BasicLayoutShell>
++      <BasicLayoutShell stackHubLogin={stackHubLogin}>
++        {children}
++      </BasicLayoutShell>
+     </LinguiClientProvider>
+   );
+ }
+diff --git a/apps/web/components/layouts/BasicLayoutShell.tsx b/apps/web/components/layouts/BasicLayoutShell.tsx
+index 8f2decd..2870831 100644
+--- a/apps/web/components/layouts/BasicLayoutShell.tsx
++++ b/apps/web/components/layouts/BasicLayoutShell.tsx
+@@ -1,15 +1,25 @@
+ import { cn } from "@/utils";
+ import { Header } from "@/components/new-landing/sections/Header";
+ import { Footer } from "@/components/new-landing/sections/Footer";
++import { StackHubLandingProvider } from "@/components/new-landing/LandingLink";
+ 
+ const LAYOUT_CLASSNAME = "max-w-6xl mx-auto px-6 lg:px-8 xl:px-0";
+ 
+-export function BasicLayoutShell({ children }: { children: React.ReactNode }) {
+-  return (
++export function BasicLayoutShell({
++  children,
++  stackHubLogin = false,
++}: {
++  children: React.ReactNode;
++  stackHubLogin?: boolean;
++}) {
++  const page = (
+     <div>
+       <Header className={LAYOUT_CLASSNAME} />
+       <main className={cn("isolate", LAYOUT_CLASSNAME)}>{children}</main>
+-      <Footer className={LAYOUT_CLASSNAME} />
++      <Footer className={LAYOUT_CLASSNAME} stackHubLogin={stackHubLogin} />
+     </div>
+   );
++  return stackHubLogin ? (
++    <StackHubLandingProvider>{page}</StackHubLandingProvider>
++  ) : page;
+ }
+diff --git a/apps/web/components/new-landing/BrandScroller.tsx b/apps/web/components/new-landing/BrandScroller.tsx
+index 184aae1..6c3bd07 100644
+--- a/apps/web/components/new-landing/BrandScroller.tsx
++++ b/apps/web/components/new-landing/BrandScroller.tsx
+@@ -4,7 +4,7 @@ import { Trans } from "@lingui/react/macro";
+ import { Paragraph } from "@/components/new-landing/common/Typography";
+ import { type Brand, BRANDS_LIST } from "@/utils/brands";
+ import { userCount } from "@/utils/config";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { HeroReveal } from "@/components/new-landing/common/HeroReveal";
+ import { cn } from "@/utils";
+ 
+diff --git a/apps/web/components/new-landing/LandingImage.tsx b/apps/web/components/new-landing/LandingImage.tsx
+new file mode 100644
+index 0000000..670b59e
+--- /dev/null
++++ b/apps/web/components/new-landing/LandingImage.tsx
+@@ -0,0 +1,11 @@
++"use client";
++
++import Image from "next/image";
++import type { ComponentProps } from "react";
++import { useStackHubLoginLanding } from "@/components/new-landing/LandingLink";
++
++export function LandingImage(props: ComponentProps<typeof Image>) {
++  const stackHubLogin = useStackHubLoginLanding();
++  // Load public assets directly; the app's image optimizer stays private.
++  return <Image {...props} unoptimized={stackHubLogin || props.unoptimized} />;
++}
+diff --git a/apps/web/components/new-landing/LandingLink.tsx b/apps/web/components/new-landing/LandingLink.tsx
+index 1ac8413..230ece3 100644
+--- a/apps/web/components/new-landing/LandingLink.tsx
++++ b/apps/web/components/new-landing/LandingLink.tsx
+@@ -2,9 +2,32 @@
+ 
+ import { useLingui } from "@lingui/react";
+ import Link from "next/link";
+-import type { ComponentProps } from "react";
++import {
++  createContext,
++  useContext,
++  type ComponentProps,
++  type ReactNode,
++} from "react";
+ import { localizeLandingHref } from "@/utils/i18n/landing";
+ import { toLocale } from "@/utils/i18n/locales";
++import {
++  STACKHUB_LOGIN_START,
++  stackHubLandingHref,
++} from "@/utils/auth/stackhub-landing";
++
++const StackHubLanding = createContext(false);
++
++export function StackHubLandingProvider({ children }: { children: ReactNode }) {
++  return (
++    <StackHubLanding.Provider value={true}>
++      {children}
++    </StackHubLanding.Provider>
++  );
++}
++
++export function useStackHubLoginLanding() {
++  return useContext(StackHubLanding);
++}
+ 
+ // A Link that stays in the page's language: on /es pages, a link to /pricing
+ // goes to /es/pricing when that page has a translation.
+@@ -13,6 +36,26 @@ export function LandingLink({
+   ...props
+ }: Omit<ComponentProps<typeof Link>, "href"> & { href: string }) {
+   const { i18n } = useLingui();
++  const stackHubLogin = useStackHubLoginLanding();
++  if (stackHubLogin) {
++    const target = stackHubLandingHref(
++      localizeLandingHref(href, toLocale(i18n.locale)),
++    );
++    if (target === STACKHUB_LOGIN_START) {
++      return (
++        <Link
++          {...props}
++          href={target}
++          prefetch={false}
++          onNavigate={(event) => {
++            event.preventDefault();
++            window.location.assign(target);
++          }}
++        />
++      );
++    }
++    return <Link {...props} href={target} />;
++  }
+   return (
+     <Link href={localizeLandingHref(href, toLocale(i18n.locale))} {...props} />
+   );
+diff --git a/apps/web/components/new-landing/sections/Awards.tsx b/apps/web/components/new-landing/sections/Awards.tsx
+index 9e72448..78d6ae4 100644
+--- a/apps/web/components/new-landing/sections/Awards.tsx
++++ b/apps/web/components/new-landing/sections/Awards.tsx
+@@ -10,7 +10,7 @@ import {
+   SectionSubtitle,
+ } from "@/components/new-landing/common/Typography";
+ import { cn } from "@/utils";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import type { MessageDescriptor } from "@lingui/core";
+ import { msg } from "@lingui/core/macro";
+ import { Trans, useLingui } from "@lingui/react/macro";
+diff --git a/apps/web/components/new-landing/sections/BulkUnsubscribe.tsx b/apps/web/components/new-landing/sections/BulkUnsubscribe.tsx
+index 1eb458b..a1821e7 100644
+--- a/apps/web/components/new-landing/sections/BulkUnsubscribe.tsx
++++ b/apps/web/components/new-landing/sections/BulkUnsubscribe.tsx
+@@ -1,4 +1,4 @@
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { Trans, useLingui } from "@lingui/react/macro";
+ import {
+   Section,
+diff --git a/apps/web/components/new-landing/sections/EmailClient.tsx b/apps/web/components/new-landing/sections/EmailClient.tsx
+index c9b1236..677b2e4 100644
+--- a/apps/web/components/new-landing/sections/EmailClient.tsx
++++ b/apps/web/components/new-landing/sections/EmailClient.tsx
+@@ -1,5 +1,5 @@
+-import Image from "next/image";
+-import Link from "next/link";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
++import { LandingLink } from "@/components/new-landing/LandingLink";
+ import { Gift, Repeat, Zap } from "lucide-react";
+ import { msg } from "@lingui/core/macro";
+ import { Trans, useLingui } from "@lingui/react/macro";
+@@ -100,11 +100,11 @@ export function EmailClient() {
+         </div>
+         <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+           <Button size="lg" asChild>
+-            <Link href={MAIL_CLIENT_SIGNUP_PATH}>
++            <LandingLink href={MAIL_CLIENT_SIGNUP_PATH}>
+               <span className="relative z-10">
+                 <Trans>Try the email app free for 7 days</Trans>
+               </span>
+-            </Link>
++            </LandingLink>
+           </Button>
+         </div>
+       </SectionContent>
+diff --git a/apps/web/components/new-landing/sections/EverythingElseSection.tsx b/apps/web/components/new-landing/sections/EverythingElseSection.tsx
+index db20b8e..acf0066 100644
+--- a/apps/web/components/new-landing/sections/EverythingElseSection.tsx
++++ b/apps/web/components/new-landing/sections/EverythingElseSection.tsx
+@@ -1,4 +1,4 @@
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { Trans, useLingui } from "@lingui/react/macro";
+ import { BlurFade } from "@/components/new-landing/common/BlurFade";
+ import { CardWrapper } from "@/components/new-landing/common/CardWrapper";
+diff --git a/apps/web/components/new-landing/sections/Footer.tsx b/apps/web/components/new-landing/sections/Footer.tsx
+index d45b971..1393991 100644
+--- a/apps/web/components/new-landing/sections/Footer.tsx
++++ b/apps/web/components/new-landing/sections/Footer.tsx
+@@ -15,12 +15,17 @@ import { LandingLink } from "@/components/new-landing/LandingLink";
+ interface FooterProps {
+   className: string;
+   variant?: "default" | "simple";
++  stackHubLogin?: boolean;
+ }
+ 
+-export function Footer({ className, variant = "default" }: FooterProps) {
++export function Footer({
++  className,
++  variant = "default",
++  stackHubLogin = false,
++}: FooterProps) {
+   const { t } = useLingui();
+ 
+-  if (env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS) {
++  if (env.NEXT_PUBLIC_BYPASS_PREMIUM_CHECKS && !stackHubLogin) {
+     // Simple footer for self-hosted deployments
+     const selfHostedFooter = {
+       resources: [
+diff --git a/apps/web/components/new-landing/sections/Header.tsx b/apps/web/components/new-landing/sections/Header.tsx
+index d49ae55..c092d3a 100644
+--- a/apps/web/components/new-landing/sections/Header.tsx
++++ b/apps/web/components/new-landing/sections/Header.tsx
+@@ -1,12 +1,15 @@
+ "use client";
+ 
+-import Link from "next/link";
+ import { Trans } from "@lingui/react/macro";
+ import { usePostHog } from "posthog-js/react";
+ import { cn } from "@/utils";
+ import { Logo } from "@/components/new-landing/common/Logo";
+ import { Button } from "@/components/new-landing/common/Button";
+ import { HeaderLinks } from "@/components/new-landing/HeaderLinks";
++import {
++  LandingLink,
++  useStackHubLoginLanding,
++} from "@/components/new-landing/LandingLink";
+ import { landingPageAnalytics } from "@/hooks/useAnalytics";
+ 
+ interface HeaderProps {
+@@ -15,6 +18,7 @@ interface HeaderProps {
+ 
+ export function Header({ className }: HeaderProps) {
+   const posthog = usePostHog();
++  const stackHubLogin = useStackHubLoginLanding();
+ 
+   return (
+     <header
+@@ -33,23 +37,23 @@ export function Header({ className }: HeaderProps) {
+       <div className="flex items-center gap-3">
+         <div className="hidden md:block">
+           <Button variant="secondary" asChild>
+-            <Link
++            <LandingLink
+               href="/login"
+               onClick={() => landingPageAnalytics.logInClicked(posthog)}
+             >
+-              <Trans>Log in</Trans>
+-            </Link>
++              {stackHubLogin ? "Sign in with StackHub" : <Trans>Log in</Trans>}
++            </LandingLink>
+           </Button>
+         </div>
+         <Button asChild>
+-          <Link
++          <LandingLink
+             href="/login"
+             onClick={() => landingPageAnalytics.getStartedClicked(posthog)}
+           >
+             <span className="relative z-10">
+               <Trans>Get started free</Trans>
+             </span>
+-          </Link>
++          </LandingLink>
+         </Button>
+       </div>
+     </header>
+diff --git a/apps/web/components/new-landing/sections/ManageFromAnywhere.tsx b/apps/web/components/new-landing/sections/ManageFromAnywhere.tsx
+index 2161741..b99ab40 100644
+--- a/apps/web/components/new-landing/sections/ManageFromAnywhere.tsx
++++ b/apps/web/components/new-landing/sections/ManageFromAnywhere.tsx
+@@ -1,4 +1,4 @@
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { Globe, Smartphone } from "lucide-react";
+ import { Trans, useLingui } from "@lingui/react/macro";
+ import { BlurFade } from "@/components/new-landing/common/BlurFade";
+diff --git a/apps/web/components/new-landing/sections/OrganizedInbox.tsx b/apps/web/components/new-landing/sections/OrganizedInbox.tsx
+index a144921..f00c079 100644
+--- a/apps/web/components/new-landing/sections/OrganizedInbox.tsx
++++ b/apps/web/components/new-landing/sections/OrganizedInbox.tsx
+@@ -6,7 +6,7 @@ import {
+   SectionHeading,
+   SectionSubtitle,
+ } from "@/components/new-landing/common/Typography";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { useLingui } from "@lingui/react/macro";
+ 
+ interface OrganizedInboxProps {
+diff --git a/apps/web/components/new-landing/sections/PreWrittenDrafts.tsx b/apps/web/components/new-landing/sections/PreWrittenDrafts.tsx
+index 7581925..bd357cc 100644
+--- a/apps/web/components/new-landing/sections/PreWrittenDrafts.tsx
++++ b/apps/web/components/new-landing/sections/PreWrittenDrafts.tsx
+@@ -6,7 +6,7 @@ import {
+   SectionHeading,
+   SectionSubtitle,
+ } from "@/components/new-landing/common/Typography";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { useLingui } from "@lingui/react/macro";
+ 
+ interface PreWrittenDraftsProps {
+diff --git a/apps/web/components/new-landing/sections/Pricing.tsx b/apps/web/components/new-landing/sections/Pricing.tsx
+index 46bc700..3263d0f 100644
+--- a/apps/web/components/new-landing/sections/Pricing.tsx
++++ b/apps/web/components/new-landing/sections/Pricing.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { useState } from "react";
+ import Link from "next/link";
++import { LandingLink } from "@/components/new-landing/LandingLink";
+ import { usePostHog } from "posthog-js/react";
+ import type { PostHog } from "posthog-js";
+ import { Label, Radio, RadioGroup } from "@headlessui/react";
+@@ -300,7 +301,7 @@ function PricingCard({
+             </Paragraph>
+           )}
+           <Button auto size="lg" variant={tier.button.variant} asChild>
+-            <Link
++            <LandingLink
+               href={tier.button.href}
+               target={tier.button.target}
+               onClick={() =>
+@@ -318,7 +319,7 @@ function PricingCard({
+               <span className="relative z-10">
+                 {tierMessages ? i18n._(tierMessages.cta) : tier.button.content}
+               </span>
+-            </Link>
++            </LandingLink>
+           </Button>
+         </div>
+       </div>
+diff --git a/apps/web/components/new-landing/sections/StartedInMinutes.tsx b/apps/web/components/new-landing/sections/StartedInMinutes.tsx
+index eadb828..2b5d98a 100644
+--- a/apps/web/components/new-landing/sections/StartedInMinutes.tsx
++++ b/apps/web/components/new-landing/sections/StartedInMinutes.tsx
+@@ -24,7 +24,7 @@ import { Outlook } from "@/components/new-landing/icons/Outlook";
+ import { SnowFlake } from "@/components/new-landing/icons/SnowFlake";
+ import { SparkleBlue } from "@/components/new-landing/icons/SparkleBlue";
+ import { Team } from "@/components/new-landing/icons/Team";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import { Trans, useLingui } from "@lingui/react/macro";
+ 
+ interface StartedInMinutesProps {
+diff --git a/apps/web/components/new-landing/sections/Testimonials.tsx b/apps/web/components/new-landing/sections/Testimonials.tsx
+index bc3d572..008e6ea 100644
+--- a/apps/web/components/new-landing/sections/Testimonials.tsx
++++ b/apps/web/components/new-landing/sections/Testimonials.tsx
+@@ -4,7 +4,7 @@ import clsx from "clsx";
+ import type { MessageDescriptor } from "@lingui/core";
+ import { msg } from "@lingui/core/macro";
+ import { Trans, useLingui } from "@lingui/react/macro";
+-import Image from "next/image";
++import { LandingImage as Image } from "@/components/new-landing/LandingImage";
+ import {
+   Section,
+   SectionContent,
+diff --git a/apps/web/utils/auth/stackhub-landing.ts b/apps/web/utils/auth/stackhub-landing.ts
+new file mode 100644
+index 0000000..a3f8d8a
+--- /dev/null
++++ b/apps/web/utils/auth/stackhub-landing.ts
+@@ -0,0 +1,11 @@
++export const STACKHUB_LOGIN_START = "/_stack/auth/start";
++
++export function stackHubLandingHref(href: string): string {
++  const path = href.split(/[?#]/, 1)[0];
++  if (path === "/login") return STACKHUB_LOGIN_START;
++  if (path === "/") return "/login";
++  if (href.startsWith("/") && !href.startsWith("//")) {
++    return `https://www.getinboxzero.com${href}`;
++  }
++  return href;
++}

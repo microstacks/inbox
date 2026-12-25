@@ -21,7 +21,10 @@ https://inbox.microstacks.local {
 	}
 	@sign_out path /logout
 	@gmail path /google
-	@assets path /_next/static/* /favicon.ico
+	@assets {
+		method GET HEAD
+		path /_next/static/* /favicon.ico /images/*
+	}
 	@app_home path /
 
 	route {
