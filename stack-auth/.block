@@ -3,10 +3,10 @@
   "type": "service",
   "name": "stack-auth",
   "path": "/stack-auth",
-  "hash": "6b51a9465ddb49527e9cb9e7b6bc8215",
+  "hash": "64c0490ae72515258bd627ed7393d357",
   "rank": 2,
   "image": {
-    "name": "microstacks/stackhub-auth@sha256:4dc327ab42ac873136c90d4a61adb68de1405b0f4e20f667be9e97bbcb2d0d7d"
+    "name": "microstacks/stackhub-auth@sha256:c2f465ad07455b9f5bd091365aca6cb2af192bdba878ba1e33f2ff45fe21b8a7"
   },
   "command": [
     "node"
@@ -32,8 +32,8 @@
       "value": "https://panoramic-conch-67-staging.authkit.app"
     },
     {
-      "key": "STACK_AUTH_WORKOS_CLIENT_ID",
-      "value": "client_01MAKDXZQ4YDAZP41R4PP9CPD7"
+      "key": "STACK_AUTH_BROKER_ORIGIN",
+      "value": "https://stackhub-oauth.onrender.com"
     },
     {
       "key": "STACK_AUTH_AFTER_LOGOUT",

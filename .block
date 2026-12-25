@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "8cc066dc7dbbce67c011ec9130fe2da3",
+  "hash": "3d3875a6d7d7d0686d81987638aea9af",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:8ffb258216634c8029cca88321ad908859f42816e8648491f68cba35f6fc0600"
+    "name": "microstacks/inbox-zero@sha256:4acc3649cf700a8dfaa145b02aa0cdb0ce5693207a8991bf3ec732f3256363eb"
   },
   "command": [
     "/bin/sh"
@@ -139,6 +139,10 @@
     {
       "key": "INBOX_SHARED_STACKHUB",
       "value": "1"
+    },
+    {
+      "key": "INBOX_STACKHUB_SIGN_IN_ORIGIN",
+      "value": "https://stackhub-oauth.onrender.com"
     }
   ],
   "endpoints": [
