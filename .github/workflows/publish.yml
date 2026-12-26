@@ -232,6 +232,8 @@ jobs:
           curl -fsS --proto '=https' --retry 2 --max-time 30 "$origin/api/auth/stack/local/health" | jq -e '.ok'
           curl -fsS --proto '=https' --retry 2 --max-time 30 "$origin/api/mail/microsoft/health" |
             jq -e '.ok == true and .provider == "microsoft-entra"'
+          curl -fsS --proto '=https' --retry 2 --max-time 30 "$origin/api/mail/gmail-api/health" |
+            jq -e '.ok == true and .provider == "gmail-google"'
           python3 prepare_shared_preview.py \
             --image "$INBOX_IMAGE" --auth-image "$AUTH_IMAGE" --google-image "$GOOGLE_IMAGE" \
             --auth-repo _components/auth --google-repo _components/google \

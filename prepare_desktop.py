@@ -29,6 +29,7 @@ LOGIN_HOMEPAGE_PATCH = ROOT / "patches" / "login-homepage.patch"
 OUTLOOK_PATCH = ROOT / "patches" / "outlook-broker.patch"
 GENERIC_MAIL_PATCH = ROOT / "patches" / "generic-mail.patch"
 OWNED_SIGN_IN_PATCH = ROOT / "patches" / "owned-sign-in.patch"
+DIRECT_GMAIL_PATCH = ROOT / "patches" / "direct-gmail.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
@@ -43,7 +44,7 @@ TOKEN_URL = "INBOX_GMAIL_TOKEN_URL"
 LEGACY_TOKEN_PROXY = "INBOX_GMAIL_TOKEN_PROXY"
 SHARED_AUTH_FLAGS = ("INBOX_SHARED_STACKHUB", "NEXT_PUBLIC_INBOX_SHARED_STACKHUB",
                      "INBOX_MICROSOFT_PIPES_ORIGIN", "INBOX_GENERIC_MAIL",
-                     "INBOX_STACKHUB_ISSUER", "INBOX_STACKHUB_OWNED_AUTH")
+                     "INBOX_STACKHUB_ISSUER", "INBOX_STACKHUB_OWNED_AUTH", "INBOX_GMAIL_STACKHUB_ORIGIN")
 
 
 def checkout(directory):
@@ -55,7 +56,7 @@ def checkout(directory):
     git("checkout", "--quiet", "--detach", REVISION)
     for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH, GMAIL_HANDOFF_PATCH,
                   ROUTER_GOOGLE_PATCH, BRANDED_LOGIN_PATCH, LOGIN_HOMEPAGE_PATCH, OUTLOOK_PATCH, GENERIC_MAIL_PATCH,
-                  OWNED_SIGN_IN_PATCH):
+                  OWNED_SIGN_IN_PATCH, DIRECT_GMAIL_PATCH):
         git("apply", "--check", str(patch))
         git("apply", str(patch))
 

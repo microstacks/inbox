@@ -76,10 +76,12 @@ def main():
     issuer = sign_in_origin if owned else origin(options.issuer, ("https",))
     if owned:
         if sign_in_origin != pipes_origin:
-            parser.error("StackHub-owned sign-in and Outlook must use the same broker origin")
+            parser.error("StackHub-owned sign-in and mailbox authorization must use the same broker origin")
         root = broker_manifest(load(ROOT / ".block"), options.image, pipes_origin, public)
         root["env"] = [item for item in root["env"] if item["key"] != "INBOX_GOOGLE_BROKER_URL"]
-        update_env(root, INBOX_STACKHUB_ISSUER=issuer, INBOX_STACKHUB_OWNED_AUTH="1")
+        update_env(root, INBOX_STACKHUB_ISSUER=issuer, INBOX_STACKHUB_OWNED_AUTH="1",
+                   INBOX_GMAIL_STACKHUB_ORIGIN=pipes_origin, INBOX_ROUTER_GOOGLE="1",
+                   INBOX_GMAIL_TOKEN_URL="http://127.0.0.1:18190/google/token")
     else:
         root = broker_manifest(load(ROOT / ".block"), options.image, pipes_origin, public,
                                issuer, options.client_id, pipes=True, router_google=True,

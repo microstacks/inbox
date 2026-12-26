@@ -184,11 +184,15 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_CLIENT_ID"], publisher)
         self.assertEqual(env(configured)["INBOX_GOOGLE_DESKTOP_OAUTH"], "1")
 
-    def test_preview_manifest_uses_stackhub_pipes(self):
+    def test_preview_manifest_keeps_provider_credentials_off_host(self):
         root = load(".block")
         settings = env(root)
         self.assertRegex(root["image"]["name"], r"^microstacks/inbox-zero@sha256:[0-9a-f]{64}$")
-        self.assertRegex(settings["INBOX_WORKOS_PIPES_ORIGIN"], r"^https://[^/]+$")
+        if settings.get("INBOX_STACKHUB_OWNED_AUTH") == "1":
+            self.assertRegex(settings["INBOX_STACKHUB_ISSUER"], r"^https://[^/]+$")
+            self.assertNotIn("INBOX_WORKOS_PIPES_ORIGIN", settings)
+        else:
+            self.assertRegex(settings["INBOX_WORKOS_PIPES_ORIGIN"], r"^https://[^/]+$")
         self.assertNotIn("INBOX_GOOGLE_BROKER_URL", settings)
         scheme = "https" if settings.get("INBOX_SHARED_STACKHUB") == "1" else "http"
         self.assertEqual(settings["AUTH_URL"], f"{scheme}://inbox.microstacks.local")
@@ -223,6 +227,9 @@ class ManifestTests(unittest.TestCase):
             self.assertNotIn("INBOX_WORKOS_PIPES_ORIGIN", env(root))
             self.assertEqual(env(root)["INBOX_STACKHUB_ISSUER"], "https://stackhub-oauth.onrender.com")
             self.assertEqual(env(root)["INBOX_STACKHUB_OWNED_AUTH"], "1")
+            self.assertEqual(env(root)["INBOX_GMAIL_STACKHUB_ORIGIN"], env(root)["INBOX_STACKHUB_ISSUER"])
+            self.assertEqual(env(root)["INBOX_GMAIL_TOKEN_URL"], "http://127.0.0.1:18190/google/token")
+            self.assertEqual(env(root)["INBOX_ROUTER_GOOGLE"], "1")
             self.assertEqual(env(root)["INBOX_MICROSOFT_PIPES_ORIGIN"], "https://stackhub-oauth.onrender.com")
             self.assertEqual(env(root)["INBOX_GENERIC_MAIL"], "1")
             self.assertNotIn("INBOX_STACKHUB_SIGN_IN_ORIGIN", env(root))

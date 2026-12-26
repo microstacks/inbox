@@ -44,6 +44,30 @@ test("Gmail completion goes home and never follows a different origin", () => {
   assert.equal(routerGoogleReturn("/login", origin), null);
 });
 
+test("StackHub-owned Gmail uses its private mount and rejects a legacy host", t => {
+  const original = { ...process.env };
+  const values = {
+    INBOX_STACKHUB_OWNED_AUTH: "1", INBOX_SHARED_STACKHUB: "1", INBOX_GENERIC_MAIL: "1",
+    INBOX_ROUTER_GOOGLE: "1", INBOX_GMAIL_TOKEN_URL: "http://127.0.0.1:18190/google/token",
+    INBOX_GMAIL_STACKHUB_ORIGIN: "https://stackhub.example", INBOX_WORKOS_PIPES_ORIGIN: "https://old.example",
+  };
+  t.after(() => {
+    for (const key of Object.keys(values)) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+  });
+  Object.assign(process.env, values);
+  const id = "a".repeat(43);
+  const path = "/api/mail/gmail-api/handoff/" + id;
+  assert.equal(googleLinkDestination(false, null), "/google");
+  assert.equal(brokerApiBase(), "http://127.0.0.1:18190/google");
+  assert.equal(brokerTokenUrl(), values.INBOX_GMAIL_TOKEN_URL);
+  assert.equal(brokerConsentUrl(values.INBOX_GMAIL_STACKHUB_ORIGIN + path, id, true),
+    values.INBOX_GMAIL_STACKHUB_ORIGIN + path);
+  assert.throws(() => brokerConsentUrl(values.INBOX_WORKOS_PIPES_ORIGIN + path, id, true), /Unexpected/);
+});
+
 test("the mounted URL changes tokens only and defaults to StackHub when unset", t => {
   const original = { ...process.env };
   t.after(() => {
