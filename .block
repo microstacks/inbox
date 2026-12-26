@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "c44f732357a6a292603c1d624ea7c6fb",
+  "hash": "2b3a120685e789ca7f265d32283bcf76",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:454c1ebe04667552f6f82ca2c70eecf2744df0741603dc5b2ef551c796e9019a"
+    "name": "microstacks/inbox-zero@sha256:9658fca69d232bc52c9e67204ea92ec320b7a5c9e740c91e6dfd2cf1101da2c2"
   },
   "command": [
     "/bin/sh"
@@ -119,6 +119,18 @@
     {
       "key": "INBOX_STACKHUB_OWNED_AUTH",
       "value": "1"
+    },
+    {
+      "key": "INBOX_GMAIL_STACKHUB_ORIGIN",
+      "value": "https://stackhub-oauth.onrender.com"
+    },
+    {
+      "key": "INBOX_ROUTER_GOOGLE",
+      "value": "1"
+    },
+    {
+      "key": "INBOX_GMAIL_TOKEN_URL",
+      "value": "http://127.0.0.1:18190/google/token"
     },
     {
       "key": "INBOX_SHARED_STACKHUB",
