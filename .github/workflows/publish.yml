@@ -3,7 +3,7 @@ name: Publish Inbox image
 on:
   push:
     branches: [workos-device, shared-auth]
-    paths: [.github/workflows/publish.yml, prepare_desktop.py, prepare_shared_preview.py, 'patches/**', 'startup/**']
+    paths: [.github/workflows/publish.yml, prepare_desktop.py, prepare_shared_preview.py, 'patches/**', 'startup/**', 'tests/**']
   workflow_dispatch:
     inputs:
       pin_stack:
@@ -24,7 +24,7 @@ concurrency:
 
 env:
   IMAGE: microstacks/inbox-zero
-  AUTH_REVISION: 204e71f960b688db84cbdbdf86e0ab140eb904d0
+  AUTH_REVISION: dbe37309f5b50e649f5d38d87b1cadc96b0802f3
   GOOGLE_REVISION: eabe1b54f2737265ff9b19c292d9cbc94511b3cd
 
 jobs:
@@ -156,6 +156,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify Inbox OAuth patches against the pinned source
+        run: python3 prepare_desktop.py check
       - name: Test and bundle StackHub Auth
         working-directory: _components/auth
         run: |
@@ -233,7 +235,7 @@ jobs:
             --volume-prefix inbox-shared-auth-preview \
             --output "$RUNNER_TEMP/preview/inbox"
           cp -R "$RUNNER_TEMP/preview/inbox/." .
-          git add -- .block .stack google-auth ollama postgres redis-http secrets stack-auth
+          git add -- .block .stack google-auth microsoft ollama postgres redis-http secrets stack-auth
           if ! git diff --cached --quiet; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

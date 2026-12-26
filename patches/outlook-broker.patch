@@ -1,0 +1,442 @@
+diff --git a/apps/web/app/api/outlook/linking/auth-url/route.ts b/apps/web/app/api/outlook/linking/auth-url/route.ts
+index 53b1a68..b82b7f6 100644
+--- a/apps/web/app/api/outlook/linking/auth-url/route.ts
++++ b/apps/web/app/api/outlook/linking/auth-url/route.ts
+@@ -7,6 +7,9 @@ import { SCOPES as OUTLOOK_SCOPES } from "@/utils/outlook/scopes";
+ import { hasActiveAccountLinkingUser } from "@/utils/oauth/account-linking";
+ import { findReconnectTarget } from "@/utils/oauth/reconnect-target";
+ import { createOAuthLinkingAuditLogger } from "@/utils/oauth/linking-audit";
++import { readStackhubIdentity, stackhubProvider } from "@/utils/auth/shared-stackhub";
++import prisma from "@/utils/prisma";
++import { OutlookBrokerError, outlookBrokerOrigin, startOutlookBroker } from "@/utils/outlook/stackhub-broker";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -73,6 +76,33 @@ export const GET = withAuth("outlook/linking/auth-url", async (request) => {
+     );
+   }
+ 
++  if (outlookBrokerOrigin()) {
++    try {
++      const identity = await readStackhubIdentity(request.headers, "microsoft");
++      const linked = identity && await prisma.account.findFirst({
++        where: { provider: stackhubProvider, providerAccountId: identity.accountId, userId },
++        select: { id: true },
++      });
++      const nonce = randomUUID();
++      const { id, handoff } = await startOutlookBroker(linked ? identity?.proof : undefined, nonce);
++      const state = generateSignedOAuthState({
++        type: "account-linking", provider: "microsoft", userId, nonce,
++        brokerAttempt: id, brokerHandoff: handoff,
++        ...(reconnectTarget && { reconnectEmailAccountId: reconnectTarget.id }),
++      });
++      const response = NextResponse.json({ url: "/microsoft?launch=" + id }, {
++        headers: { "Cache-Control": "no-store" },
++      });
++      response.cookies.set(OUTLOOK_LINKING_STATE_COOKIE_NAME, state, { ...oauthStateCookieOptions, secure: true });
++      return response;
++    } catch (error) {
++      if (!(error instanceof OutlookBrokerError)) throw error;
++      return NextResponse.json({ error: error.message, isKnownError: true }, {
++        status: error.status, headers: { "Cache-Control": "no-store" },
++      });
++    }
++  }
++
+   const {
+     url: authUrl,
+     state,
+diff --git a/apps/web/app/api/outlook/linking/callback/route.ts b/apps/web/app/api/outlook/linking/callback/route.ts
+index 3e414b9..be172b2 100644
+--- a/apps/web/app/api/outlook/linking/callback/route.ts
++++ b/apps/web/app/api/outlook/linking/callback/route.ts
+@@ -41,6 +41,12 @@ import {
+   clearOAuthCode,
+ } from "@/utils/redis/oauth-code";
+ import { isDuplicateError } from "@/utils/prisma-helpers";
++import { parseSignedOAuthState } from "@/utils/oauth/state";
++import {
++  matchesOutlookAttempt,
++  outlookBrokerOrigin,
++  redeemOutlookAttempt,
++} from "@/utils/outlook/stackhub-broker";
+ import {
+   REQUIRED_SCOPES as OUTLOOK_REQUIRED_SCOPES,
+   SCOPES as OUTLOOK_SCOPES,
+@@ -57,10 +63,11 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+   });
+   const linkingRedirectUri = `${env.NEXT_PUBLIC_BASE_URL}/api/outlook/linking/callback`;
+ 
+-  if (!env.MICROSOFT_CLIENT_ID || !env.MICROSOFT_CLIENT_SECRET)
+-    throw new SafeError("Microsoft login not enabled");
+-
+   const searchParams = request.nextUrl.searchParams;
++  const brokerAttempt = searchParams.get("microsoft_attempt");
++  if (brokerAttempt === null && (!env.MICROSOFT_CLIENT_ID || !env.MICROSOFT_CLIENT_SECRET)) {
++    throw new SafeError("Microsoft login not enabled");
++  }
+   const storedState = request.cookies.get(
+     OUTLOOK_LINKING_STATE_COOKIE_NAME,
+   )?.value;
+@@ -68,6 +75,22 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+   const oauthErrorDescription = searchParams.get("error_description");
+   const receivedState = searchParams.get("state");
+ 
++  if (brokerAttempt !== null) {
++    let matched = false;
++    if (outlookBrokerOrigin() && actorUserId && storedState && !oauthError) {
++      try {
++        const state = parseSignedOAuthState<{ type: string; provider: string; userId: string; brokerAttempt: string }>(storedState);
++        matched = matchesOutlookAttempt(state, brokerAttempt, actorUserId);
++      } catch {
++        // The browser must return with its original signed Inbox state.
++      }
++    }
++    if (!matched) return createAccountLinkingRedirect({
++      query: { error: "invalid_state" },
++      stateCookieName: OUTLOOK_LINKING_STATE_COOKIE_NAME,
++    });
++  }
++
+   if (oauthError) {
+     const invalidStateResponse = validateMicrosoftOAuthErrorState({
+       receivedState,
+@@ -88,8 +111,8 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+   }
+ 
+   const validation = validateOAuthCallback({
+-    code: searchParams.get("code"),
+-    receivedState: searchParams.get("state"),
++    code: brokerAttempt ?? searchParams.get("code"),
++    receivedState: brokerAttempt === null ? receivedState : storedState ?? null,
+     storedState,
+     stateCookieName: OUTLOOK_LINKING_STATE_COOKIE_NAME,
+     logger,
+@@ -147,13 +170,15 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+ 
+   try {
+     // Exchange code for tokens
+-    const tokenResponse = await requestMicrosoftToken({
+-      client_id: env.MICROSOFT_CLIENT_ID,
+-      client_secret: env.MICROSOFT_CLIENT_SECRET,
+-      code,
+-      grant_type: "authorization_code",
+-      redirect_uri: linkingRedirectUri,
+-    });
++    const tokenResponse = brokerAttempt !== null
++      ? await redeemOutlookAttempt(brokerAttempt, stateNonce)
++      : await requestMicrosoftToken({
++        client_id: env.MICROSOFT_CLIENT_ID!,
++        client_secret: env.MICROSOFT_CLIENT_SECRET!,
++        code,
++        grant_type: "authorization_code",
++        redirect_uri: linkingRedirectUri,
++      });
+ 
+     const tokens = await tokenResponse.json();
+ 
+@@ -187,7 +212,7 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+       profile = result.profile;
+       providerEmail = result.email;
+ 
+-      const { oid } = decodeMicrosoftIdTokenClaims(tokens.id_token);
++      const oid = brokerAttempt !== null ? profile.id : decodeMicrosoftIdTokenClaims(tokens.id_token).oid;
+       if (!oid) {
+         throw new MicrosoftUserProfileError(
+           "Microsoft did not return an account identifier",
+@@ -195,12 +220,12 @@ export const GET = withError("outlook/linking/callback", async (request) => {
+       }
+       providerAccountId = oid;
+ 
+-      const oidcUserInfo = await fetchMicrosoftOidcUserInfo(
+-        tokens.access_token,
+-      );
+-      legacyProviderAccountIds = [oidcUserInfo.sub, profile.id].filter(
+-        (id): id is string => !!id && id !== providerAccountId,
+-      );
++      if (brokerAttempt === null) {
++        const oidcUserInfo = await fetchMicrosoftOidcUserInfo(tokens.access_token);
++        legacyProviderAccountIds = [oidcUserInfo.sub, profile.id].filter(
++          (id): id is string => !!id && id !== providerAccountId,
++        );
++      }
+     } catch (error) {
+       if (error instanceof MicrosoftUserProfileError) {
+         if (error.status) {
+diff --git a/apps/web/app/api/stack/shared/[entry]/route.ts b/apps/web/app/api/stack/shared/[entry]/route.ts
+index 298e58c..6e5a66a 100644
+--- a/apps/web/app/api/stack/shared/[entry]/route.ts
++++ b/apps/web/app/api/stack/shared/[entry]/route.ts
+@@ -34,6 +34,9 @@ export async function GET(req: NextRequest, context: Context) {
+   if (entry === "login" || entry === "google") {
+     return proxyStackhubBrowser(req, `/${entry}`);
+   }
++  if (entry === "microsoft" && process.env.INBOX_MICROSOFT_PIPES_ORIGIN) {
++    return proxyStackhubBrowser(req, "/microsoft");
++  }
+   return new NextResponse(null, { status: 404 });
+ }
+ 
+diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
+index 0c71d71..d17f5d6 100644
+--- a/apps/web/utils/auth/shared-stackhub.ts
++++ b/apps/web/utils/auth/shared-stackhub.ts
+@@ -21,13 +21,14 @@ function authCookies(headers: Headers) {
+     .join("; ");
+ }
+ 
+-export async function readStackhubIdentity(headers: Headers, includeProof = false) {
++export async function readStackhubIdentity(headers: Headers, includeProof: boolean | "microsoft" = false) {
+   const cookie = authCookies(headers);
+   if (!cookie) return null;
+   const key = process.env.INTERNAL_API_KEY;
+   const issuer = process.env.INBOX_WORKOS_ISSUER;
+   if (!key || !issuer) throw new Error("Shared StackHub authentication is not configured");
+-  const url = authOrigin + "/session" + (includeProof ? "?proof=1" : "");
++  const url = authOrigin + "/session" +
++    (includeProof === "microsoft" ? "?proof=microsoft" : includeProof ? "?proof=1" : "");
+   const response = await fetch(url, {
+     headers: { Authorization: "Bearer " + key, Cookie: cookie },
+     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
+@@ -41,11 +42,12 @@ export async function readStackhubIdentity(headers: Headers, includeProof = fals
+ 
+ export async function proxyStackhubBrowser(
+   request: Request,
+-  path: "/login" | "/logout" | "/google",
++  path: "/login" | "/logout" | "/google" | "/microsoft",
+   includeLoginQuery = true,
+ ) {
+-  const origin = path === "/google" ? gmailOrigin : authOrigin;
+-  const headers = new Headers({ Cookie: authCookies(request.headers) });
++  const mailRoute = path === "/google" || path === "/microsoft";
++  const origin = path === "/microsoft" ? "http://127.0.0.1:18192" : path === "/google" ? gmailOrigin : authOrigin;
++  const headers = new Headers(path === "/microsoft" ? undefined : { Cookie: authCookies(request.headers) });
+   const requestOrigin = request.headers.get("origin");
+   const contentType = request.headers.get("content-type");
+   if (requestOrigin) headers.set("Origin", requestOrigin);
+@@ -72,7 +74,7 @@ export async function proxyStackhubBrowser(
+     }
+     body = Buffer.concat(parts);
+   }
+-  const search = method === "GET" && path === "/login" && includeLoginQuery
++  const search = method === "GET" && ((path === "/login" && includeLoginQuery) || path === "/microsoft")
+     ? new URL(request.url).search
+     : "";
+   if (search.length > 8192) return new Response(null, { status: 400 });
+@@ -90,7 +92,7 @@ export async function proxyStackhubBrowser(
+     if (!/^\/(?!\/)[^\\\x00-\x20]*$/.test(location)) return new Response(null, { status: 502 });
+     response.set("Location", location);
+   }
+-  if (path !== "/google") for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);
++  if (!mailRoute) for (const cookie of upstream.headers.getSetCookie()) response.append("Set-Cookie", cookie);
+   return new Response(upstream.body, { status: upstream.status, headers: response });
+ }
+ 
+diff --git a/apps/web/utils/outlook/client.ts b/apps/web/utils/outlook/client.ts
+index 6d359fa..0fe2bd0 100644
+--- a/apps/web/utils/outlook/client.ts
++++ b/apps/web/utils/outlook/client.ts
+@@ -15,6 +15,7 @@ import {
+   requestMicrosoftToken,
+ } from "@/utils/outlook/oauth";
+ import { SCOPES } from "@/utils/outlook/scopes";
++import { isOutlookBrokerRefreshToken, refreshOutlookBrokerToken } from "@/utils/outlook/stackhub-broker";
+ import { isInvalidGrantError, SafeError } from "@/utils/error";
+ 
+ // Add buffer time to prevent token expiry during long-running operations
+@@ -201,16 +202,9 @@ export const getOutlookClientWithRefresh = async ({
+ 
+   // Refresh token
+   try {
+-    if (!env.MICROSOFT_CLIENT_ID || !env.MICROSOFT_CLIENT_SECRET) {
+-      throw new Error("Microsoft login not enabled - missing credentials");
+-    }
+-
+-    const response = await requestMicrosoftToken({
+-      client_id: env.MICROSOFT_CLIENT_ID,
+-      client_secret: env.MICROSOFT_CLIENT_SECRET,
+-      refresh_token: refreshToken,
+-      grant_type: "refresh_token",
+-    });
++    const response = isOutlookBrokerRefreshToken(refreshToken)
++      ? await refreshOutlookBrokerToken(refreshToken)
++      : await refreshDirectOutlookToken(refreshToken);
+ 
+     const tokens = await response.json();
+ 
+@@ -316,6 +310,18 @@ export const getOutlookClientWithRefresh = async ({
+ export const getAccessTokenFromClient = (client: OutlookClient): string =>
+   client.getAccessToken();
+ 
++function refreshDirectOutlookToken(refreshToken: string) {
++  if (!env.MICROSOFT_CLIENT_ID || !env.MICROSOFT_CLIENT_SECRET) {
++    throw new Error("Microsoft login not enabled - missing credentials");
++  }
++  return requestMicrosoftToken({
++    client_id: env.MICROSOFT_CLIENT_ID,
++    client_secret: env.MICROSOFT_CLIENT_SECRET,
++    refresh_token: refreshToken,
++    grant_type: "refresh_token",
++  });
++}
++
+ // Helper function to get the OAuth2 URL for linking accounts
+ export function getLinkingOAuth2Url({
+   loginHint,
+diff --git a/apps/web/utils/outlook/stackhub-broker.ts b/apps/web/utils/outlook/stackhub-broker.ts
+new file mode 100644
+index 0000000..33d1c36
+--- /dev/null
++++ b/apps/web/utils/outlook/stackhub-broker.ts
+@@ -0,0 +1,122 @@
++import { createHash, createHmac, randomBytes } from "node:crypto";
++
++const local = "http://127.0.0.1:18192";
++const opaque = /^[A-Za-z0-9_-]{43}$/;
++const clientId = "microstacks-microsoft-inbox";
++export const inboxMicrosoftScopes = [
++  "User.Read", "Mail.ReadWrite", "Mail.Send", "MailboxSettings.ReadWrite",
++];
++
++export function outlookBrokerOrigin() {
++  const value = process.env.INBOX_MICROSOFT_PIPES_ORIGIN;
++  if (process.env.INBOX_SHARED_STACKHUB !== "1" || !value) return undefined;
++  const url = new URL(value);
++  if (url.protocol !== "https:" || url.origin !== value) {
++    throw new Error("Microsoft Pipes requires an exact HTTPS origin");
++  }
++  return url.origin;
++}
++
++function secret() {
++  const key = process.env.INTERNAL_API_KEY;
++  if (!key) throw new Error("The Outlook broker is not configured");
++  return key;
++}
++
++function verifier(nonce: string) {
++  return createHmac("sha256", secret()).update("outlook-verifier:" + nonce).digest("base64url");
++}
++
++export class OutlookBrokerError extends Error {
++  readonly status: number;
++  constructor(status: number, message: string) {
++    super(message);
++    this.status = status;
++  }
++}
++
++async function brokerRequest(path: string, init: RequestInit = {}) {
++  const origin = outlookBrokerOrigin();
++  if (!origin) throw new OutlookBrokerError(503, "The Outlook broker is not configured");
++  const headers = new Headers(init.headers);
++  const owner = createHmac("sha256", secret()).update("outlook-owner:" + origin).digest("base64url");
++  headers.set("Authorization", "Bearer " + owner);
++  return fetch(local + "/microsoft" + path, {
++    ...init, headers, redirect: "error", cache: "no-store",
++    signal: AbortSignal.timeout(10_000),
++  });
++}
++
++export async function startOutlookBroker(proof: string | undefined, nonce: string) {
++  const message = "Sign out of Inbox and sign back in before connecting Outlook.";
++  if (!proof || !/^stack_microsoft_[A-Za-z0-9_-]{43}$/.test(proof)) {
++    throw new OutlookBrokerError(401, message);
++  }
++  const response = await brokerRequest("/attempts", {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify({ proof, scopes: inboxMicrosoftScopes, browser_handoff: true,
++      challenge: createHash("sha256").update(verifier(nonce)).digest("base64url") }),
++  });
++  if (response.status === 401) throw new OutlookBrokerError(401, message);
++  if (!response.ok) throw new OutlookBrokerError(503, "Could not start Outlook authorization.");
++  const attempt = await response.json();
++  if (typeof attempt.id !== "string" || !opaque.test(attempt.id) ||
++      typeof attempt.handoff !== "string" || !opaque.test(attempt.handoff) ||
++      attempt.authorization !== outlookBrokerOrigin() + "/api/microsoft/inbox/handoff/" + attempt.id) {
++    throw new OutlookBrokerError(503, "Could not start Outlook authorization.");
++  }
++  return { id: attempt.id as string, handoff: attempt.handoff as string };
++}
++
++type BrokerState = { type?: string; provider?: string; userId?: string; nonce: string;
++  brokerAttempt?: string; brokerHandoff?: string };
++
++export function matchesOutlookAttempt(state: BrokerState, id: string, userId: string) {
++  return opaque.test(id) && state.type === "account-linking" && state.provider === "microsoft" &&
++    state.userId === userId && state.brokerAttempt === id;
++}
++
++export function outlookHandoffPage(state: BrokerState, launch: string, userId: string) {
++  const origin = outlookBrokerOrigin();
++  const handoff = state.brokerHandoff;
++  if (!origin || !matchesOutlookAttempt(state, launch, userId) || !handoff || !opaque.test(handoff)) {
++    return new Response("Start a new Outlook connection from Inbox.", {
++      status: 400, headers: { "Cache-Control": "no-store" },
++    });
++  }
++  const nonce = randomBytes(16).toString("base64url");
++  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Connect Outlook</title>
++<form method="post" action="${origin}/api/microsoft/inbox/handoff/${launch}"><input type="hidden" name="handoff" value="${handoff}"><noscript><button type="submit">Connect Outlook</button></noscript></form>
++<script nonce="${nonce}">document.forms[0].submit()</script></html>`, {
++    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
++      "Referrer-Policy": "origin", "X-Content-Type-Options": "nosniff",
++      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${origin} https:; frame-ancestors 'none'; base-uri 'none'` },
++  });
++}
++
++export function isOutlookBrokerRefreshToken(token: string) {
++  return /^pipes_[A-Za-z0-9_-]{43}$/.test(token);
++}
++
++async function token(parameters: Record<string, string>) {
++  const response = await brokerRequest("/token", { method: "POST",
++    body: new URLSearchParams({ client_id: clientId, ...parameters }) });
++  if (!response.ok) return Response.json({
++    error_description: response.status === 400 ? "invalid_grant" : "The Outlook broker is temporarily unavailable.",
++  }, { status: response.status });
++  return response;
++}
++
++export async function redeemOutlookAttempt(id: string, nonce: string) {
++  if (!opaque.test(id)) throw new OutlookBrokerError(400, "Invalid Outlook authorization.");
++  const status = await brokerRequest("/attempts/" + id);
++  if (!status.ok || (await status.json()).status !== "ready") {
++    return Response.json({ error_description: "Microsoft authorization was not completed." }, { status: 400 });
++  }
++  return token({ grant_type: "authorization_code", code: id, code_verifier: verifier(nonce) });
++}
++
++export function refreshOutlookBrokerToken(refreshToken: string) {
++  return token({ grant_type: "refresh_token", refresh_token: refreshToken });
++}
+diff --git a/apps/web/app/api/outlook/linking/authorize/route.ts b/apps/web/app/api/outlook/linking/authorize/route.ts
+new file mode 100644
+index 0000000..01ea3d7
+--- /dev/null
++++ b/apps/web/app/api/outlook/linking/authorize/route.ts
+@@ -0,0 +1,23 @@
++import { withAuth } from "@/utils/middleware";
++import { OUTLOOK_LINKING_STATE_COOKIE_NAME } from "@/utils/outlook/constants";
++import { parseSignedOAuthState } from "@/utils/oauth/state";
++import { outlookBrokerOrigin, outlookHandoffPage } from "@/utils/outlook/stackhub-broker";
++
++export const GET = withAuth("outlook/linking/authorize", async (request) => {
++  if (!outlookBrokerOrigin()) return new Response(null, { status: 404 });
++  const storedState = request.cookies.get(OUTLOOK_LINKING_STATE_COOKIE_NAME)?.value;
++  try {
++    if (storedState) {
++      const state = parseSignedOAuthState<{
++        type: string; provider: string; userId: string; brokerAttempt: string; brokerHandoff: string;
++      }>(storedState);
++      const launch = request.nextUrl.searchParams.get("launch") ?? "";
++      return outlookHandoffPage(state, launch, request.auth.userId);
++    }
++  } catch {
++    // Invalid browser state cannot start mailbox consent.
++  }
++  return new Response("Start a new Outlook connection from Inbox.", {
++    status: 400, headers: { "Cache-Control": "no-store" },
++  });
++});

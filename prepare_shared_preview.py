@@ -74,11 +74,13 @@ def main():
                            workos_issuer, options.client_id, pipes=True, router_google=True,
                            gmail_token_url="http://127.0.0.1:18190/google/token")
     sign_in_origin = origin(options.sign_in_origin, ("https",))
-    update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1")
+    pipes_origin = origin(options.pipes_origin, ("https",))
+    update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1",
+               INBOX_MICROSOFT_PIPES_ORIGIN=pipes_origin)
     root["env"] = [item for item in root["env"] if item["key"] != "INBOX_STACKHUB_SIGN_IN_ORIGIN"]
     for item in root["env"]:
         if item["key"] == "com.microstacks.require.endpoint":
-            endpoints = [*item["value"].split(","), "127.0.0.1:18190", "127.0.0.1:18191"]
+            endpoints = [*item["value"].split(","), "127.0.0.1:18190", "127.0.0.1:18191", "127.0.0.1:18192"]
             item["value"] = ",".join(dict.fromkeys(endpoints))
     write(directory / ".block", root)
 
@@ -99,6 +101,10 @@ def main():
                   "GOOGLE_AUTHORIZATION_CADDYFILE")
     update_env(gmail, GOOGLE_AUTHORIZATION_STACKHUB_HOST=urlsplit(options.pipes_origin).netloc)
     write(directory / "google-auth" / ".block", gmail)
+
+    microsoft = load(ROOT / "startup" / "microsoft.block")
+    update_env(microsoft, MICROSOFT_AUTHORIZATION_STACKHUB_HOST=urlsplit(pipes_origin).netloc)
+    write(directory / "microsoft" / ".block", microsoft)
 
     gateway = load(ROOT / "startup" / "local-https.stack")
     encoded = base64.b64encode((ROOT / "startup" / "shared-auth.Caddyfile").read_bytes()).decode("ascii")

@@ -220,6 +220,7 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(root["image"]["name"], inbox)
             self.assertEqual(env(root)["NEXT_PUBLIC_INBOX_SHARED_STACKHUB"], "1")
             self.assertEqual(env(root)["INBOX_GMAIL_TOKEN_URL"], "http://127.0.0.1:18190/google/token")
+            self.assertEqual(env(root)["INBOX_MICROSOFT_PIPES_ORIGIN"], "https://stackhub-oauth.onrender.com")
             self.assertNotIn("INBOX_STACKHUB_SIGN_IN_ORIGIN", env(root))
             required = env(root)["com.microstacks.require.endpoint"].split(",")
             for component, image, port, command, key in (
@@ -234,6 +235,12 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(block["command"], [command])
                 self.assertNotIn(key, env(block))
                 self.assertEqual(required.count(f"127.0.0.1:{port}"), 1)
+            microsoft = json.loads((out / "microsoft" / ".block").read_text())
+            self.assertEqual(microsoft["endpoints"], [{"port": 8787, "virtual": 18192, "protocol": "tcp"}])
+            self.assertEqual(microsoft["path"], "/microsoft")
+            self.assertEqual(required.count("127.0.0.1:18192"), 1)
+            self.assertEqual(env(microsoft)["MICROSOFT_AUTHORIZATION_APP"], "inbox")
+            self.assertEqual(env(microsoft)["MICROSOFT_AUTHORIZATION_START_PATH"], "/api/outlook/linking/authorize")
             gateway = json.loads((out / ".stack").read_text())
             auth_settings = env(json.loads((out / "stack-auth" / ".block").read_text()))
             self.assertEqual(auth_settings["STACK_AUTH_BROKER_ORIGIN"], "https://stackhub-oauth.onrender.com")
@@ -250,6 +257,8 @@ class ManifestTests(unittest.TestCase):
             self.assertIn(b"\ttls /run/microstacks/tls/local/wildcard.crt /run/microstacks/tls/local/wildcard.key\n", caddy)
             self.assertIn(b"path /_stack/auth/start", caddy)
             self.assertIn(b"query state=*", caddy)
+            self.assertIn(b"path /microsoft\n", caddy)
+            self.assertIn(b"path /microsoft/*\n", caddy)
             for manifest in out.rglob(".block"):
                 block = json.loads(manifest.read_text())
                 for volume in block.get("volumes", []):

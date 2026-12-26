@@ -21,6 +21,11 @@ https://inbox.microstacks.local {
 	}
 	@sign_out path /logout
 	@gmail path /google
+	@microsoft {
+		method GET
+		path /microsoft
+	}
+	@microsoft_private path /microsoft/*
 	@assets {
 		method GET HEAD
 		path /_next/static/* /favicon.ico /images/*
@@ -56,6 +61,13 @@ https://inbox.microstacks.local {
 		handle @gmail {
 			rewrite * /api/stack/shared/google
 			reverse_proxy 127.0.0.1:80
+		}
+		handle @microsoft {
+			rewrite * /api/stack/shared/microsoft
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @microsoft_private {
+			respond 404
 		}
 		handle @app_home {
 			rewrite * /connect-mailbox

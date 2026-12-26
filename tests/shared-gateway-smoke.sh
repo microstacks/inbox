@@ -24,6 +24,7 @@ mock='
 		respond /login INBOX_LOGIN
 		redir /api/stack/shared/logout / 303
 		redir /api/stack/shared/google /api/google/linking/auth-url?via=stack 303
+		redir /api/stack/shared/microsoft /api/outlook/linking/authorize?launch={http.request.uri.query.launch} 303
 		respond /api/auth/workos/gateway SESSION_BRIDGE
 		respond /images/new-landing/video-thumbnail.webp PUBLIC_IMAGE
 		respond /_next/image PRIVATE_IMAGE_OPTIMIZER
@@ -67,6 +68,10 @@ $mock" caddy:2 -ec '
 	check GET /google "" "Location: /login"
 	check GET /google "gateway=valid; inbox=valid" "Location: /api/google/linking/auth-url?via=stack"
 	check POST /google/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
+	check GET /microsoft "" "Location: /login"
+	check GET "/microsoft?launch=fixture" "gateway=valid; inbox=valid" "Location: /api/outlook/linking/authorize?launch=fixture"
+	check POST /microsoft/token "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
+	check GET /microsoft/attempts/fixture "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check GET /session "gateway=valid; inbox=valid" "HTTP/1.1 404 Not Found"
 	check POST /logout gateway=valid "Location: /"
 	check GET /logout "" "Location: /"
