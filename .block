@@ -3,10 +3,10 @@
   "type": "component",
   "name": "inbox-zero",
   "path": "/",
-  "hash": "896f379c7492d2f1bec1486b0937fc06",
+  "hash": "c44f732357a6a292603c1d624ea7c6fb",
   "rank": 1,
   "image": {
-    "name": "microstacks/inbox-zero@sha256:c1adbc14b12ac7df76cb1ec7c9e0daf3a574b653de5a98136cdbdd214c15f20d"
+    "name": "microstacks/inbox-zero@sha256:454c1ebe04667552f6f82ca2c70eecf2744df0741603dc5b2ef551c796e9019a"
   },
   "command": [
     "/bin/sh"
@@ -97,10 +97,6 @@
       "value": "off"
     },
     {
-      "key": "INBOX_WORKOS_PIPES_ORIGIN",
-      "value": "https://stackhub-oauth.onrender.com"
-    },
-    {
       "key": "AUTH_URL",
       "value": "https://inbox.microstacks.local"
     },
@@ -117,24 +113,12 @@
       "value": "unconfigured"
     },
     {
-      "key": "INBOX_WORKOS_ISSUER",
-      "value": "https://panoramic-conch-67-staging.authkit.app"
+      "key": "INBOX_STACKHUB_ISSUER",
+      "value": "https://stackhub-oauth.onrender.com"
     },
     {
-      "key": "INBOX_WORKOS_CLIENT_ID",
-      "value": "client_01MAKDXZQ4YDAZP41R4PP9CPD7"
-    },
-    {
-      "key": "INBOX_ROUTER_AUTH",
+      "key": "INBOX_STACKHUB_OWNED_AUTH",
       "value": "1"
-    },
-    {
-      "key": "INBOX_ROUTER_GOOGLE",
-      "value": "1"
-    },
-    {
-      "key": "INBOX_GMAIL_TOKEN_URL",
-      "value": "http://127.0.0.1:18190/google/token"
     },
     {
       "key": "INBOX_SHARED_STACKHUB",
