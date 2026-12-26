@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const broker = await import(pathToFileURL(resolve(process.argv[2], "apps/web/utils/outlook/stackhub-broker.ts")));
+const source = resolve(process.argv[2], "apps/web");
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.startsWith("@/")) return next(pathToFileURL(resolve(source, specifier.slice(2) + ".ts")).href, context);
+    return next(specifier, context);
+  },
+});
+const broker = await import(pathToFileURL(resolve(source, "utils/outlook/stackhub-broker.ts")));
 const id = "i".repeat(43);
 const handoff = "h".repeat(43);
 const proof = "stack_microsoft_" + "p".repeat(43);
@@ -66,4 +74,18 @@ test("a denied attempt never reaches the token endpoint", async t => {
     return Response.json({ status: "denied" });
   });
   assert.equal((await broker.redeemOutlookAttempt(id, "nonce")).status, 400);
+});
+
+test("generic Outlook uses the shared broker and a fresh sign-in proof", async t => {
+  process.env.INBOX_GENERIC_MAIL = "1";
+  t.after(() => delete process.env.INBOX_GENERIC_MAIL);
+  const fresh = "stack_mail_" + "p".repeat(43);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "http://127.0.0.1:18192/microsoft/attempts");
+    assert.equal(JSON.parse(options.body).proof, fresh);
+    return Response.json({ id, handoff, authorization: origin + "/api/mail/microsoft/handoff/" + id });
+  });
+  await assert.rejects(() => broker.startOutlookBroker(proof, "nonce"), { status: 401 });
+  assert.deepEqual(await broker.startOutlookBroker(fresh, "nonce"), { id, handoff });
+  assert.match(broker.outlookBrokerOwner(), /^[a-f0-9]{64}$/);
 });

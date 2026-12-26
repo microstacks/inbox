@@ -75,7 +75,7 @@ def main():
                            gmail_token_url="http://127.0.0.1:18190/google/token")
     sign_in_origin = origin(options.sign_in_origin, ("https",))
     pipes_origin = origin(options.pipes_origin, ("https",))
-    update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1",
+    update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1", INBOX_GENERIC_MAIL="1",
                INBOX_MICROSOFT_PIPES_ORIGIN=pipes_origin)
     root["env"] = [item for item in root["env"] if item["key"] != "INBOX_STACKHUB_SIGN_IN_ORIGIN"]
     for item in root["env"]:
@@ -99,7 +99,8 @@ def main():
     if options.google_image:
         use_image(gmail, options.google_image, ["/usr/local/bin/google-authorization"], [],
                   "GOOGLE_AUTHORIZATION_CADDYFILE")
-    update_env(gmail, GOOGLE_AUTHORIZATION_STACKHUB_HOST=urlsplit(options.pipes_origin).netloc)
+    update_env(gmail, GOOGLE_AUTHORIZATION_STACKHUB_HOST=urlsplit(options.pipes_origin).netloc,
+               GOOGLE_AUTHORIZATION_PROFILE="gmail-api")
     write(directory / "google-auth" / ".block", gmail)
 
     microsoft = load(ROOT / "startup" / "microsoft.block")

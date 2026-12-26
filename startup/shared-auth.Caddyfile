@@ -26,6 +26,15 @@ https://inbox.microstacks.local {
 		path /microsoft
 	}
 	@microsoft_private path /microsoft/*
+	@google_private path /google/*
+	@google_complete {
+		method GET
+		path /google/complete
+	}
+	@microsoft_complete {
+		method GET
+		path /microsoft/complete
+	}
 	@assets {
 		method GET HEAD
 		path /_next/static/* /favicon.ico /images/*
@@ -65,6 +74,17 @@ https://inbox.microstacks.local {
 		handle @microsoft {
 			rewrite * /api/stack/shared/microsoft
 			reverse_proxy 127.0.0.1:80
+		}
+		handle @google_complete {
+			rewrite * /api/google/broker/authorize?resume={http.request.uri.query.attempt}
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @microsoft_complete {
+			rewrite * /api/outlook/linking/callback?microsoft_attempt={http.request.uri.query.attempt}
+			reverse_proxy 127.0.0.1:80
+		}
+		handle @google_private {
+			respond 404
 		}
 		handle @microsoft_private {
 			respond 404

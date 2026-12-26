@@ -1,0 +1,241 @@
+diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
+--- a/apps/web/utils/auth/shared-stackhub.ts
++++ b/apps/web/utils/auth/shared-stackhub.ts
+@@ -21,16 +21,20 @@
+     .join("; ");
+ }
+ 
+-export async function readStackhubIdentity(headers: Headers, includeProof: boolean | "microsoft" = false) {
++type MailProof = { profile: "gmail-api" | "microsoft"; owner: string };
++
++export async function readStackhubIdentity(headers: Headers, includeProof: boolean | "microsoft" | MailProof = false) {
+   const cookie = authCookies(headers);
+   if (!cookie) return null;
+   const key = process.env.INTERNAL_API_KEY;
+   const issuer = process.env.INBOX_WORKOS_ISSUER;
+   if (!key || !issuer) throw new Error("Shared StackHub authentication is not configured");
++  const mail = typeof includeProof === "object" ? includeProof : undefined;
+   const url = authOrigin + "/session" +
+-    (includeProof === "microsoft" ? "?proof=microsoft" : includeProof ? "?proof=1" : "");
++    (mail ? "?proof=mail" : includeProof === "microsoft" ? "?proof=microsoft" : includeProof ? "?proof=1" : "");
+   const response = await fetch(url, {
+-    headers: { Authorization: "Bearer " + key, Cookie: cookie },
++    headers: { Authorization: "Bearer " + key, Cookie: cookie,
++      ...(mail && { "X-StackHub-Mail-Profile": mail.profile, "X-StackHub-Mail-Owner": mail.owner }) },
+     redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5000),
+   });
+   if (response.status === 401) return null;
+diff --git a/apps/web/utils/gmail/broker-oauth.ts b/apps/web/utils/gmail/broker-oauth.ts
+--- a/apps/web/utils/gmail/broker-oauth.ts
++++ b/apps/web/utils/gmail/broker-oauth.ts
+@@ -16,8 +16,13 @@
+   return !!process.env.INBOX_WORKOS_PIPES_ORIGIN;
+ }
+ 
++export function usesGenericMailBroker() {
++  return process.env.INBOX_SHARED_STACKHUB === "1" && process.env.INBOX_GENERIC_MAIL === "1";
++}
++
+ export function usesInboxGmailHandoff(base: string) {
+   const origin = new URL(base).origin;
++  if (usesGenericMailBroker()) return usesWorkosGmailPipes() && new URL(origin).protocol === "https:";
+   return usesWorkosGmailPipes() &&
+     (origin === "http://inbox.microstacks.local" || origin === "https://inbox.microstacks.local" || origin === "http://127.0.0.1");
+ }
+@@ -53,6 +58,7 @@
+ 
+ export function brokerApiBase() {
+   const origin = brokerOrigin();
++  if (origin && usesGenericMailBroker() && usesWorkosGmailPipes()) return "http://127.0.0.1:18190/google";
+   return origin && origin + (usesWorkosGmailPipes() ? PIPES_PATH : "") + "/v1/google";
+ }
+ 
+@@ -72,7 +78,7 @@
+   const url = new URL(value);
+   const pipes = usesWorkosGmailPipes();
+   const origin = pipes ? brokerOrigin() : "https://accounts.google.com";
+-  const path = pipes ? `${PIPES_PATH}/${handoff ? "handoff" : "authorize"}/${id}` : "/o/oauth2/v2/auth";
++  const path = pipes ? `${usesGenericMailBroker() ? "/api/mail/gmail-api" : PIPES_PATH}/${handoff ? "handoff" : "authorize"}/${id}` : "/o/oauth2/v2/auth";
+   if (url.origin !== origin || url.pathname !== path || url.username || url.password ||
+       (pipes && (url.search || url.hash))) throw new Error("Unexpected Gmail authorization URL");
+   return url.href;
+diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
+--- a/apps/web/app/api/google/broker/authorize/route.ts
++++ b/apps/web/app/api/google/broker/authorize/route.ts
+@@ -2,6 +2,8 @@
+ import { NextRequest, NextResponse } from "next/server";
+ import { env } from "@/env";
+ import { auth } from "@/utils/auth";
++import prisma from "@/utils/prisma";
++import { readStackhubIdentity, stackhubProvider } from "@/utils/auth/shared-stackhub";
+ import { GOOGLE_LINKING_STATE_COOKIE_NAME } from "@/utils/gmail/constants";
+ import { loadPipesProof } from "@/utils/gmail/pipes-proof";
+ import { validateSignedOAuthState } from "@/utils/oauth/state";
+@@ -16,6 +18,7 @@
+   packBrokerAttempt,
+   unpackBrokerAttempt,
+   usesInboxGmailHandoff,
++  usesGenericMailBroker,
+   usesWorkosGmailPipes,
+ } from "@/utils/gmail/broker-oauth";
+ 
+@@ -23,6 +26,18 @@
+ const response = (payload: object, status = 200) =>
+   NextResponse.json(payload, { status, headers: noStore });
+ 
++async function genericProof(headers: Headers, userId: string, credential: string) {
++  const identity = await readStackhubIdentity(headers, {
++    profile: "gmail-api", owner: createHash("sha256").update(credential).digest("hex"),
++  });
++  if (!identity?.proof) return undefined;
++  const linked = await prisma.account.findFirst({
++    where: { provider: stackhubProvider, providerAccountId: identity.accountId, userId },
++    select: { id: true },
++  });
++  return linked ? identity.proof : undefined;
++}
++
+ export async function GET(req: NextRequest) {
+   const api = brokerApiBase();
+   if (!api) return response({ error: "not_found" }, 404);
+@@ -31,7 +46,8 @@
+   const actor = session?.user.id;
+   if (pipes && !actor) return response({ error: "Sign in with StackHub before connecting Gmail." }, 401);
+   const params = req.nextUrl.searchParams;
+-  const headers = { Authorization: "Bearer " + installationSecret() };
++  const credential = installationSecret();
++  const headers = { Authorization: "Bearer " + credential };
+   const base = env.NEXT_PUBLIC_BASE_URL;
+   const secure = new URL(base).protocol === "https:";
+   const direct = usesInboxGmailHandoff(base);
+@@ -61,7 +77,7 @@
+       else query.set("error", "access_denied");
+       const next = pending.path + "?" + query;
+       const complete = resume ? NextResponse.redirect(new URL(next, base), { status: 303, headers: noStore }) : response({ next });
+-      complete.cookies.set(BROKER_COOKIE, "", { httpOnly: true, secure, path: BROKER_AUTHORIZE_PATH, maxAge: 0 });
++      complete.cookies.set(BROKER_COOKIE, "", { httpOnly: true, secure, path: usesGenericMailBroker() ? "/" : BROKER_AUTHORIZE_PATH, maxAge: 0 });
+       return complete;
+     } catch {
+       return response({ status: "pending" }, 503);
+@@ -96,13 +112,16 @@
+         return response({ error: "Start Gmail authorization from Inbox." }, 403);
+       }
+     }
+-    const accessToken = session && await loadPipesProof(session.session.token);
++    const accessToken = usesGenericMailBroker() && actor
++      ? await genericProof(req.headers, actor, credential)
++      : session && await loadPipesProof(session.session.token);
+     if (pipes && !accessToken) return response({ error: "Sign out and sign in with StackHub again to connect Gmail." }, 401);
+     const start = await fetch(api + "/attempts", {
+       method: "POST",
+       headers: { ...headers, "Content-Type": "application/json" },
+       body: JSON.stringify({ challenge, scopes: (params.get("scope") || "").split(/\s+/).filter(Boolean),
+-        ...(accessToken && { workos_access_token: accessToken }), ...(direct && { browser_handoff: true }) }),
++        ...(accessToken && (usesGenericMailBroker() ? { proof: accessToken } : { workos_access_token: accessToken })),
++        ...(direct && { browser_handoff: true }) }),
+       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+     });
+     if (pipes && start.status === 401) return response({ error: "Sign out and sign in with StackHub again to connect Gmail." }, 401);
+@@ -127,7 +146,7 @@
+         },
+       });
+       page.cookies.set(BROKER_COOKIE, packBrokerAttempt({ id, path, state, actor, session: binding }), {
+-        httpOnly: true, secure, sameSite: "lax", path: BROKER_AUTHORIZE_PATH, maxAge: 300,
++        httpOnly: true, secure, sameSite: "lax", path: usesGenericMailBroker() ? "/" : BROKER_AUTHORIZE_PATH, maxAge: 300,
+       });
+       return page;
+     }
+diff --git a/apps/web/utils/outlook/stackhub-broker.ts b/apps/web/utils/outlook/stackhub-broker.ts
+--- a/apps/web/utils/outlook/stackhub-broker.ts
++++ b/apps/web/utils/outlook/stackhub-broker.ts
+@@ -1,4 +1,5 @@
+ import { createHash, createHmac, randomBytes } from "node:crypto";
++import { usesGenericMailBroker } from "@/utils/gmail/broker-oauth";
+ 
+ const local = "http://127.0.0.1:18192";
+ const opaque = /^[A-Za-z0-9_-]{43}$/;
+@@ -23,6 +24,14 @@
+   return key;
+ }
+ 
++function installation() {
++  return createHmac("sha256", secret()).update("outlook-owner:" + outlookBrokerOrigin()).digest("base64url");
++}
++
++export function outlookBrokerOwner() {
++  return createHash("sha256").update(installation()).digest("hex");
++}
++
+ function verifier(nonce: string) {
+   return createHmac("sha256", secret()).update("outlook-verifier:" + nonce).digest("base64url");
+ }
+@@ -39,8 +48,7 @@
+   const origin = outlookBrokerOrigin();
+   if (!origin) throw new OutlookBrokerError(503, "The Outlook broker is not configured");
+   const headers = new Headers(init.headers);
+-  const owner = createHmac("sha256", secret()).update("outlook-owner:" + origin).digest("base64url");
+-  headers.set("Authorization", "Bearer " + owner);
++  headers.set("Authorization", "Bearer " + installation());
+   return fetch(local + "/microsoft" + path, {
+     ...init, headers, redirect: "error", cache: "no-store",
+     signal: AbortSignal.timeout(10_000),
+@@ -49,7 +57,8 @@
+ 
+ export async function startOutlookBroker(proof: string | undefined, nonce: string) {
+   const message = "Sign out of Inbox and sign back in before connecting Outlook.";
+-  if (!proof || !/^stack_microsoft_[A-Za-z0-9_-]{43}$/.test(proof)) {
++  const prefix = usesGenericMailBroker() ? /^stack_mail_[A-Za-z0-9_-]{43}$/ : /^stack_microsoft_[A-Za-z0-9_-]{43}$/;
++  if (!proof || !prefix.test(proof)) {
+     throw new OutlookBrokerError(401, message);
+   }
+   const response = await brokerRequest("/attempts", {
+@@ -63,12 +72,16 @@
+   const attempt = await response.json();
+   if (typeof attempt.id !== "string" || !opaque.test(attempt.id) ||
+       typeof attempt.handoff !== "string" || !opaque.test(attempt.handoff) ||
+-      attempt.authorization !== outlookBrokerOrigin() + "/api/microsoft/inbox/handoff/" + attempt.id) {
++      attempt.authorization !== outlookHandoffUrl(attempt.id)) {
+     throw new OutlookBrokerError(503, "Could not start Outlook authorization.");
+   }
+   return { id: attempt.id as string, handoff: attempt.handoff as string };
+ }
+ 
++function outlookHandoffUrl(id: string) {
++  return outlookBrokerOrigin() + (usesGenericMailBroker() ? "/api/mail/microsoft" : "/api/microsoft/inbox") + "/handoff/" + id;
++}
++
+ type BrokerState = { type?: string; provider?: string; userId?: string; nonce: string;
+   brokerAttempt?: string; brokerHandoff?: string };
+ 
+@@ -87,7 +100,7 @@
+   }
+   const nonce = randomBytes(16).toString("base64url");
+   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Connect Outlook</title>
+-<form method="post" action="${origin}/api/microsoft/inbox/handoff/${launch}"><input type="hidden" name="handoff" value="${handoff}"><noscript><button type="submit">Connect Outlook</button></noscript></form>
++<form method="post" action="${outlookHandoffUrl(launch)}"><input type="hidden" name="handoff" value="${handoff}"><noscript><button type="submit">Connect Outlook</button></noscript></form>
+ <script nonce="${nonce}">document.forms[0].submit()</script></html>`, {
+     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+       "Referrer-Policy": "origin", "X-Content-Type-Options": "nosniff",
+diff --git a/apps/web/app/api/outlook/linking/auth-url/route.ts b/apps/web/app/api/outlook/linking/auth-url/route.ts
+--- a/apps/web/app/api/outlook/linking/auth-url/route.ts
++++ b/apps/web/app/api/outlook/linking/auth-url/route.ts
+@@ -9,7 +9,8 @@
+ import { createOAuthLinkingAuditLogger } from "@/utils/oauth/linking-audit";
+ import { readStackhubIdentity, stackhubProvider } from "@/utils/auth/shared-stackhub";
+ import prisma from "@/utils/prisma";
+-import { OutlookBrokerError, outlookBrokerOrigin, startOutlookBroker } from "@/utils/outlook/stackhub-broker";
++import { OutlookBrokerError, outlookBrokerOrigin, outlookBrokerOwner, startOutlookBroker } from "@/utils/outlook/stackhub-broker";
++import { usesGenericMailBroker } from "@/utils/gmail/broker-oauth";
+ import {
+   generateSignedOAuthState,
+   oauthStateCookieOptions,
+@@ -78,7 +79,8 @@
+ 
+   if (outlookBrokerOrigin()) {
+     try {
+-      const identity = await readStackhubIdentity(request.headers, "microsoft");
++      const identity = await readStackhubIdentity(request.headers, usesGenericMailBroker()
++        ? { profile: "microsoft", owner: outlookBrokerOwner() } : "microsoft");
+       const linked = identity && await prisma.account.findFirst({
+         where: { provider: stackhubProvider, providerAccountId: identity.accountId, userId },
+         select: { id: true },
