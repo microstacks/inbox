@@ -28,6 +28,7 @@ BRANDED_LOGIN_PATCH = ROOT / "patches" / "branded-login.patch"
 LOGIN_HOMEPAGE_PATCH = ROOT / "patches" / "login-homepage.patch"
 OUTLOOK_PATCH = ROOT / "patches" / "outlook-broker.patch"
 GENERIC_MAIL_PATCH = ROOT / "patches" / "generic-mail.patch"
+OWNED_SIGN_IN_PATCH = ROOT / "patches" / "owned-sign-in.patch"
 CLIENT_ID = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com")
 IMAGE_DIGEST = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 DESKTOP_CLIENT_ID = "INBOX_GOOGLE_DESKTOP_CLIENT_ID"
@@ -41,7 +42,8 @@ ROUTER_GOOGLE = "INBOX_ROUTER_GOOGLE"
 TOKEN_URL = "INBOX_GMAIL_TOKEN_URL"
 LEGACY_TOKEN_PROXY = "INBOX_GMAIL_TOKEN_PROXY"
 SHARED_AUTH_FLAGS = ("INBOX_SHARED_STACKHUB", "NEXT_PUBLIC_INBOX_SHARED_STACKHUB",
-                     "INBOX_MICROSOFT_PIPES_ORIGIN", "INBOX_GENERIC_MAIL")
+                     "INBOX_MICROSOFT_PIPES_ORIGIN", "INBOX_GENERIC_MAIL",
+                     "INBOX_STACKHUB_ISSUER", "INBOX_STACKHUB_OWNED_AUTH")
 
 
 def checkout(directory):
@@ -52,7 +54,8 @@ def checkout(directory):
     git("fetch", "--quiet", "--depth=1", UPSTREAM, REVISION)
     git("checkout", "--quiet", "--detach", REVISION)
     for patch in (PATCH, BROKER_PATCH, WORKOS_PATCH, PIPES_PATCH, GMAIL_HANDOFF_PATCH,
-                  ROUTER_GOOGLE_PATCH, BRANDED_LOGIN_PATCH, LOGIN_HOMEPAGE_PATCH, OUTLOOK_PATCH, GENERIC_MAIL_PATCH):
+                  ROUTER_GOOGLE_PATCH, BRANDED_LOGIN_PATCH, LOGIN_HOMEPAGE_PATCH, OUTLOOK_PATCH, GENERIC_MAIL_PATCH,
+                  OWNED_SIGN_IN_PATCH):
         git("apply", "--check", str(patch))
         git("apply", str(patch))
 
@@ -216,7 +219,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="inbox-desktop-") as work:
         checkout(Path(work))
         if options.action == "check":
-            for suite in ("google_desktop.mjs", "google_broker.mjs", "router-google.mjs", "outlook-broker.mjs"):
+            for suite in ("google_desktop.mjs", "google_broker.mjs", "router-google.mjs", "outlook-broker.mjs", "owned-sign-in.mjs"):
                 subprocess.run(["node", str(ROOT / "tests" / suite), work], check=True)
             if os.environ.get("WORKOS_TEST_ROOT"):
                 for suite in ("workos_device.mjs", "shared-stackhub.mjs"):

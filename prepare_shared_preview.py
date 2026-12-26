@@ -54,6 +54,7 @@ def main():
     parser.add_argument("--volume-prefix", help="Stable prefix for the preview's isolated named volumes")
     parser.add_argument("--pipes-origin", default="https://stackhub-oauth.onrender.com")
     parser.add_argument("--sign-in-origin", default="https://stackhub-oauth.onrender.com")
+    parser.add_argument("--sign-in-mode", choices=("stackhub", "workos"), default="stackhub")
     parser.add_argument("--issuer", default="https://panoramic-conch-67-staging.authkit.app")
     parser.add_argument("--client-id", default="client_01MAKDXZQ4YDAZP41R4PP9CPD7")
     options = parser.parse_args()
@@ -69,12 +70,20 @@ def main():
     for top in ("ollama", "postgres", "redis-http", "secrets"):
         for source in (ROOT / top).rglob(".block"):
             write(directory / source.relative_to(ROOT), load(source))
-    workos_issuer = origin(options.issuer, ("https",))
-    root = broker_manifest(load(ROOT / ".block"), options.image, options.pipes_origin, public,
-                           workos_issuer, options.client_id, pipes=True, router_google=True,
-                           gmail_token_url="http://127.0.0.1:18190/google/token")
     sign_in_origin = origin(options.sign_in_origin, ("https",))
     pipes_origin = origin(options.pipes_origin, ("https",))
+    owned = options.sign_in_mode == "stackhub"
+    issuer = sign_in_origin if owned else origin(options.issuer, ("https",))
+    if owned:
+        if sign_in_origin != pipes_origin:
+            parser.error("StackHub-owned sign-in and Outlook must use the same broker origin")
+        root = broker_manifest(load(ROOT / ".block"), options.image, pipes_origin, public)
+        root["env"] = [item for item in root["env"] if item["key"] != "INBOX_GOOGLE_BROKER_URL"]
+        update_env(root, INBOX_STACKHUB_ISSUER=issuer, INBOX_STACKHUB_OWNED_AUTH="1")
+    else:
+        root = broker_manifest(load(ROOT / ".block"), options.image, pipes_origin, public,
+                               issuer, options.client_id, pipes=True, router_google=True,
+                               gmail_token_url="http://127.0.0.1:18190/google/token")
     update_env(root, INBOX_SHARED_STACKHUB="1", NEXT_PUBLIC_INBOX_SHARED_STACKHUB="1", INBOX_GENERIC_MAIL="1",
                INBOX_MICROSOFT_PIPES_ORIGIN=pipes_origin)
     root["env"] = [item for item in root["env"] if item["key"] != "INBOX_STACKHUB_SIGN_IN_ORIGIN"]
@@ -87,7 +96,9 @@ def main():
     auth = service(load(options.auth_repo / ".block"), "stack-auth", 18191)
     if options.auth_image:
         use_image(auth, options.auth_image, ["node"], ["/app/main.mjs"], "STACK_AUTH_BUNDLE")
-    update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_WORKOS_ISSUER=workos_issuer,
+    auth["env"] = [item for item in auth["env"] if item["key"] != "STACK_AUTH_WORKOS_ISSUER"]
+    update_env(auth, STACK_AUTH_APP_NAME="Inbox", STACK_AUTH_PUBLIC_ORIGIN=public, STACK_AUTH_ISSUER=issuer,
+               STACK_AUTH_SIGN_IN_MODE=options.sign_in_mode,
                STACK_AUTH_BROKER_ORIGIN=sign_in_origin, STACK_AUTH_AFTER_LOGOUT="/",
                STACK_AUTH_ROUTER_KEY="secret://127.0.0.1:7373/internal-api-key")
     write(directory / "stack-auth" / ".block", auth)

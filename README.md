@@ -19,6 +19,13 @@ PostgreSQL, Redis, Ollama, and the secret service are private dependencies.
 
 ## Deploy
 
+On the `shared-auth` preview, use the [StackHub-owned sign-in and Outlook
+setup](https://github.com/Stackhub-cloud/StackHub/blob/oauth/docs/direct-outlook.md).
+Sign in through StackHub, then choose **Add Outlook**. No OAuth app
+registration is needed on the Mac. Keep all existing volumes and reconnect
+any Outlook mailbox previously linked through WorkOS. Gmail is not included
+in this preview. The standalone deployment below is separate.
+
 Use Microstacks `0.2.0-alpha` or later on Apple Silicon macOS or a trusted,
 single-node Linux Docker Swarm (AMD64 or ARM64). Generation runs on the host
 CPU and may take a while on the first request.

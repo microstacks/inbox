@@ -1,0 +1,127 @@
+diff --git a/apps/web/app/api/google/broker/authorize/route.ts b/apps/web/app/api/google/broker/authorize/route.ts
+index eeecf63..8e67db6 100644
+--- a/apps/web/app/api/google/broker/authorize/route.ts
++++ b/apps/web/app/api/google/broker/authorize/route.ts
+@@ -39,6 +39,9 @@ async function genericProof(headers: Headers, userId: string, credential: string
+ }
+ 
+ export async function GET(req: NextRequest) {
++  if (process.env.INBOX_STACKHUB_OWNED_AUTH === "1") {
++    return response({ error: "New Gmail connections are not available in this Outlook preview." }, 503);
++  }
+   const api = brokerApiBase();
+   if (!api) return response({ error: "not_found" }, 404);
+   const pipes = usesWorkosGmailPipes();
+diff --git a/apps/web/app/api/google/linking/auth-url/route.ts b/apps/web/app/api/google/linking/auth-url/route.ts
+index e30c2c0..69c72c4 100644
+--- a/apps/web/app/api/google/linking/auth-url/route.ts
++++ b/apps/web/app/api/google/linking/auth-url/route.ts
+@@ -48,6 +48,9 @@ const getAuthUrl = ({
+ };
+ 
+ export const GET = withAuth("google/linking/auth-url", async (request) => {
++  if (process.env.INBOX_STACKHUB_OWNED_AUTH === "1") {
++    return NextResponse.json({ error: "New Gmail connections are not available in this Outlook preview.", isKnownError: true }, { status: 503 });
++  }
+   const userId = request.auth.userId;
+   const router = routerGoogleEnabled() && request.nextUrl.searchParams.get("via") === "stack";
+   if (router && request.headers.get("sec-fetch-site") === "cross-site") {
+diff --git a/apps/web/utils/auth.ts b/apps/web/utils/auth.ts
+index 6f55ffa..4eab5fc 100644
+--- a/apps/web/utils/auth.ts
++++ b/apps/web/utils/auth.ts
+@@ -66,6 +66,7 @@ import { createWorkosDeviceClient, getWorkosDeviceConfig } from "@/utils/auth/wo
+ import { workosDevicePlugin } from "@/utils/auth/workos-device-plugin";
+ import { sharedStackhubEnabled } from "@/utils/auth/shared-stackhub";
+ import { sharedStackhubPlugin } from "@/utils/auth/shared-stackhub-plugin";
++import { rebindSharedStackhubOwner } from "@/utils/auth/shared-stackhub-owner";
+ import { savePipesProof } from "@/utils/gmail/pipes-proof";
+ import prisma from "@/utils/prisma";
+ import {
+@@ -307,7 +308,7 @@ export const betterAuthConfig = betterAuth({
+   }),
+   plugins: [
+     emailOtpPlugin,
+-    ...(sharedStackhubEnabled() ? [sharedStackhubPlugin(savePipesProof)] : workosDeviceConfig ? [workosDevicePlugin(
++    ...(sharedStackhubEnabled() ? [sharedStackhubPlugin(savePipesProof, undefined, rebindSharedStackhubOwner)] : workosDeviceConfig ? [workosDevicePlugin(
+       createWorkosDeviceClient(workosDeviceConfig),
+       env.INBOX_WORKOS_PIPES_ORIGIN ? savePipesProof : undefined,
+     )] : []),
+diff --git a/apps/web/utils/auth/shared-stackhub-owner.ts b/apps/web/utils/auth/shared-stackhub-owner.ts
+new file mode 100644
+index 0000000..3a39a3e
+--- /dev/null
++++ b/apps/web/utils/auth/shared-stackhub-owner.ts
+@@ -0,0 +1,29 @@
++import prisma from "@/utils/prisma";
++import { stackhubProvider } from "@/utils/auth/shared-stackhub";
++
++export async function rebindSharedStackhubOwner(identity: { accountId: string }) {
++  const approval = process.env.INBOX_STACKHUB_OWNER_MIGRATION;
++  if (!approval || process.env.INBOX_STACKHUB_OWNED_AUTH !== "1") return;
++  const { from, to } = JSON.parse(approval) as { from?: unknown; to?: unknown };
++  const oldBinding = /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?#user_[A-Za-z0-9]{1,128}$/;
++  if (typeof from !== "string" || !oldBinding.test(from) || typeof to !== "string" ||
++      !oldBinding.test(to) || from === to) {
++    throw new Error("Use exact previous and new StackHub identity keys for owner migration");
++  }
++  if (to !== identity.accountId) return;
++  await prisma.$transaction(async tx => {
++    const key = (providerAccountId: string) => ({
++      provider_providerAccountId: { provider: stackhubProvider, providerAccountId },
++    });
++    const previous = await tx.account.findUnique({ where: key(from), select: { id: true, userId: true } });
++    if (!previous) return;
++    const current = await tx.account.findUnique({ where: key(to), select: { id: true } });
++    if (current) throw new Error("The replacement StackHub identity is already linked. No accounts were merged.");
++    const changed = await tx.account.updateMany({
++      where: { id: previous.id, providerAccountId: from, provider: stackhubProvider },
++      data: { providerAccountId: to },
++    });
++    if (changed.count !== 1) throw new Error("The Inbox owner changed during migration");
++    await tx.session.deleteMany({ where: { userId: previous.userId } });
++  });
++}
+diff --git a/apps/web/utils/auth/shared-stackhub-plugin.ts b/apps/web/utils/auth/shared-stackhub-plugin.ts
+index 017263e..fcd0fbf 100644
+--- a/apps/web/utils/auth/shared-stackhub-plugin.ts
++++ b/apps/web/utils/auth/shared-stackhub-plugin.ts
+@@ -6,6 +6,7 @@ import { readStackhubIdentity, stackhubProvider } from "@/utils/auth/shared-stac
+ export function sharedStackhubPlugin(
+   saveProof: (token: string, proof: string) => Promise<void>,
+   lookup = readStackhubIdentity,
++  rebind?: (identity: NonNullable<Awaited<ReturnType<typeof readStackhubIdentity>>>) => Promise<void>,
+ ) {
+   return {
+     id: "stackhub-shared-session",
+@@ -16,6 +17,7 @@ export function sharedStackhubPlugin(
+         async (ctx) => {
+           const verified = await lookup(ctx.headers ?? new Headers(), true);
+           if (!verified) throw ctx.redirect("/login");
++          if (rebind) await rebind(verified);
+           const adapter = ctx.context.internalAdapter;
+           const owner = await adapter.findAccountOwnerByKey({
+             providerId: stackhubProvider, accountId: verified.accountId,
+@@ -24,7 +26,8 @@ export function sharedStackhubPlugin(
+             throw new APIError("CONFLICT", { message: "This email belongs to another Inbox profile. No accounts were merged." });
+           }
+           const { user } = owner ?? await adapter.createOAuthUser(
+-            { email: verified.email.toLowerCase(), name: verified.name, emailVerified: true },
++            { email: verified.email.toLowerCase(), name: verified.name,
++              emailVerified: process.env.INBOX_STACKHUB_OWNED_AUTH !== "1" },
+             { providerId: stackhubProvider, accountId: verified.accountId },
+           );
+           const current = await getSessionFromCtx(ctx);
+diff --git a/apps/web/utils/auth/shared-stackhub.ts b/apps/web/utils/auth/shared-stackhub.ts
+index a6f67af..509025f 100644
+--- a/apps/web/utils/auth/shared-stackhub.ts
++++ b/apps/web/utils/auth/shared-stackhub.ts
+@@ -27,7 +27,7 @@ export async function readStackhubIdentity(headers: Headers, includeProof: boole
+   const cookie = authCookies(headers);
+   if (!cookie) return null;
+   const key = process.env.INTERNAL_API_KEY;
+-  const issuer = process.env.INBOX_WORKOS_ISSUER;
++  const issuer = process.env.INBOX_STACKHUB_ISSUER || process.env.INBOX_WORKOS_ISSUER;
+   if (!key || !issuer) throw new Error("Shared StackHub authentication is not configured");
+   const mail = typeof includeProof === "object" ? includeProof : undefined;
+   const url = authOrigin + "/session" +

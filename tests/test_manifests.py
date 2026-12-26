@@ -219,7 +219,10 @@ class ManifestTests(unittest.TestCase):
             root = json.loads((out / ".block").read_text())
             self.assertEqual(root["image"]["name"], inbox)
             self.assertEqual(env(root)["NEXT_PUBLIC_INBOX_SHARED_STACKHUB"], "1")
-            self.assertEqual(env(root)["INBOX_GMAIL_TOKEN_URL"], "http://127.0.0.1:18190/google/token")
+            self.assertNotIn("INBOX_WORKOS_ISSUER", env(root))
+            self.assertNotIn("INBOX_WORKOS_PIPES_ORIGIN", env(root))
+            self.assertEqual(env(root)["INBOX_STACKHUB_ISSUER"], "https://stackhub-oauth.onrender.com")
+            self.assertEqual(env(root)["INBOX_STACKHUB_OWNED_AUTH"], "1")
             self.assertEqual(env(root)["INBOX_MICROSOFT_PIPES_ORIGIN"], "https://stackhub-oauth.onrender.com")
             self.assertEqual(env(root)["INBOX_GENERIC_MAIL"], "1")
             self.assertNotIn("INBOX_STACKHUB_SIGN_IN_ORIGIN", env(root))
@@ -247,6 +250,8 @@ class ManifestTests(unittest.TestCase):
             gateway = json.loads((out / ".stack").read_text())
             auth_settings = env(json.loads((out / "stack-auth" / ".block").read_text()))
             self.assertEqual(auth_settings["STACK_AUTH_BROKER_ORIGIN"], "https://stackhub-oauth.onrender.com")
+            self.assertEqual(auth_settings["STACK_AUTH_ISSUER"], auth_settings["STACK_AUTH_BROKER_ORIGIN"])
+            self.assertEqual(auth_settings["STACK_AUTH_SIGN_IN_MODE"], "stackhub")
             self.assertEqual(auth_settings["STACK_AUTH_AFTER_LOGOUT"], "/")
             self.assertEqual(gateway["volumes"], [
                 {"type": "volume", "source": f"{prefix}-tls", "target": "/data"},
